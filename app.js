@@ -1,27 +1,30 @@
-// Laser Shooter for Meta Ray-Ban Display (brief r2).
+// Laser Shooter for Meta Ray-Ban Display (brief r3: blaster bolts).
 //
 // - One screen: an 8-bit sniper sight fixed at the display center (the display
 //   moves with the head, so looking is aiming) and the lifetime score on top.
-// - Select (pinch) on the sight fires one shot: twin red beams from the lower
-//   corners meet at the crosshair with an impact burst. The sight is a native
+// - Select (pinch) on the sight fires one shot: a short red 8-bit bolt flies
+//   from a lower corner (alternating R, L, R...) to the crosshair in BOLT_MS;
+//   points, the combo step and the impact burst land when it arrives. Any
+//   number of bolts can be in flight, one following the other. The sight is a native
 //   <button>, so each select is exactly one `click`: no keydown handling, no
 //   synthesized clicks, nothing for spatial navigation to do.
 // - Every shot scores its combo multiplier. Shots within COMBO_MS of the
 //   previous one build xN (capped); a pause of COMBO_MS resets to x1.
 // - Lifetime total under "laser-shooter:score"; only grows, no reset.
-// - Battery: requestAnimationFrame runs only while a beam, burst or score
-//   tick is animating, and never while the page is hidden.
+// - Battery: requestAnimationFrame runs only while a bolt, burst or score
+//   tick is animating, and never while the page is hidden (bolts in flight
+//   then land at once, so no points are lost).
 //
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { PAL } from './kit/palette.js?v=2';
+import { PAL } from './kit/palette.js?v=3';
 
 const APP = 'laser-shooter';
 export const COMBO_MS = 1000;     // "pinches within ~1 s build an xN combo"
 export const COMBO_CAP = 10;
-const EXTEND_MS = 60;             // beams reach the crosshair (AC-2: within ~100 ms)
-const BEAM_MS = 480;              // beams gone (AC-2: fade within ~0.5 s)
+const BOLT_MS = 550;              // corner to crosshair (AC-2: ~550 ms)
+const BOLT_LEN = 0.13;            // bolt length as a fraction of the path (~50 px at 600)
 const BURST_MS = 500;
 const TICK_MS = 33;               // score digits step at ~30 Hz while counting up
 const GAIN_FLASH_MS = 160;
@@ -134,7 +137,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let comboTimer = 0;
   let shots = 0;                                     // shots fired since mount (for tests)
   let gainUntil = 0, lastTick = 0;
-  const effects = [];                                // { id, t0, combo }
+  const bolts = [];                                  // in flight: { id, t0, side, combo }
+  const bursts = [];                                 // landed: { id, t0, combo }
+  let shownCombo = 0;                                // the combo as landed (what "xN" shows)
   let raf = 0;
   let frames = 0;                                    // frames drawn since mount (for tests)
 
@@ -161,37 +166,28 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
 
   // ---------------------------------------------------------------- drawing
-  function beamColors(age) {     // stepped 8-bit fade: [core, glow] or null
-    // Pure laser red (no blue) with a near-white core; cools white → hot → red → dim.
-    if (age < 170) return [PAL['laser-core'], PAL['laser-red']];
-    if (age < 290) return ['#ff9030', PAL['laser-red']];
-    if (age < 400) return [PAL['laser-red'], PAL['laser-dim']];
-    if (age < BEAM_MS) return [PAL['laser-dim'], null];
-    return null;
+  // A bolt: a short streak along the corner→center path. Red glow, near-white
+  // core on the front two-thirds, stepping in whole art pixels. It tapers a
+  // little as it nears the center (farther away). Never a connected beam.
+  let pathCache = null;
+  function path(side) {
+    if (!pathCache || pathCache.key !== `${AW}x${AH}`) pathCache = { key: `${AW}x${AH}`, R: linePoints(AW - 1, AH - 1, cx, cy), L: linePoints(0, AH - 1, cx, cy) };
+    return side > 0 ? pathCache.R : pathCache.L;
   }
-  function drawBeams(t0, t) {
-    const age = t - t0;
-    const cols = beamColors(age);
-    if (!cols) return;
-    const reach = Math.min(1, Math.max(0.15, age / EXTEND_MS));
-    const paths = [linePoints(0, AH - 1, cx, cy), linePoints(AW - 1, AH - 1, cx, cy)];
-    const [core, glow] = cols;
-    for (const pass of [0, 1]) {
-      const col = pass === 0 ? glow : core;
-      if (!col) continue;
-      fctx.fillStyle = col;
-      for (const pts of paths) {
-        const n = Math.max(1, Math.floor((pts.length / 2) * reach));
-        for (let i = 0; i < n; i++) {
-          const x = pts[2 * i], y = pts[2 * i + 1];
-          if (pass === 0) { fctx.fillRect(x - 1, y, 3, 1); fctx.fillRect(x, y - 1, 1, 3); }
-          else fctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
+  function drawBolt(bolt, t) {
+    const s = Math.min(1, (t - bolt.t0) / BOLT_MS);
+    const pts = path(bolt.side), n = pts.length / 2;
+    const len = BOLT_LEN * (1 - 0.35 * s);
+    const head = Math.min(n - 1, Math.round(s * (n - 1)));
+    const tail = Math.max(0, Math.round((s - len) * (n - 1)));
+    const coreFrom = tail + Math.round((head - tail) / 3);
+    fctx.fillStyle = PAL['laser-red'];
+    for (let i = tail; i <= head; i++) { const x = pts[2 * i], y = pts[2 * i + 1]; fctx.fillRect(x - 1, y, 3, 1); fctx.fillRect(x, y - 1, 1, 3); }
+    fctx.fillStyle = PAL['laser-core'];
+    for (let i = coreFrom; i <= head; i++) fctx.fillRect(pts[2 * i], pts[2 * i + 1], 1, 1);
   }
   function drawBurst(id, t0, k, t) {
-    const age = t - t0 - EXTEND_MS * 0.6;            // the burst starts as the beams land
+    const age = t - t0;                              // t0 = the moment the bolt landed
     if (age < 0 || age >= BURST_MS) return;
     const p = age / BURST_MS;
     const big = Math.min(k, COMBO_CAP);
@@ -237,8 +233,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   function drawFx(t) {
     fctx.clearRect(0, 0, AW, AH);
-    for (const e of effects) drawBeams(e.t0, t);
-    for (const e of effects) drawBurst(e.id, e.t0, e.combo, t);
+    for (const b of bursts) drawBurst(b.id, b.t0, b.combo, t);
+    for (const b of bolts) drawBolt(b, t);
   }
 
   function renderScore(t) {
@@ -249,19 +245,27 @@ export function mount(root, { storagePrefix = APP } = {}) {
     root.dataset.shown = String(shown);
   }
   function renderCombo() {
-    const text = combo >= 2 ? `x${combo}` : '';
+    const text = shownCombo >= 2 ? `x${shownCombo}` : '';
     if (comboEl.textContent !== text) comboEl.textContent = text;
-    comboEl.classList.toggle('is-hot', combo >= 5);
-    root.dataset.combo = String(Math.max(1, combo));
+    comboEl.classList.toggle('is-hot', shownCombo >= 5);
+    root.dataset.combo = String(Math.max(1, shownCombo));
   }
 
   // ------------------------------------------------------------ the loop
   // Runs only while something is moving; stops itself when all is still.
+  function land(bolt, t) {                          // AC-3: points, combo step and burst on arrival
+    total = Math.min(Number.MAX_SAFE_INTEGER, total + bolt.combo);
+    try { localStorage.setItem(`${storagePrefix}:score`, String(total)); } catch { /* storage full or off: keep playing */ }
+    shownCombo = bolt.combo;
+    gainUntil = t + GAIN_FLASH_MS;
+    renderCombo();
+  }
   function frame() {
     raf = 0;
     if (document.hidden) return;
     const t = now();
-    while (effects.length && t - effects[0].t0 >= Math.max(BEAM_MS, BURST_MS + EXTEND_MS)) effects.shift();
+    while (bolts.length && t - bolts[0].t0 >= BOLT_MS) { const b = bolts.shift(); land(b, t); bursts.push({ id: b.id, t0: t, combo: b.combo }); }
+    while (bursts.length && t - bursts[0].t0 >= BURST_MS) bursts.shift();
     if (shown < total && t - lastTick >= TICK_MS) {
       shown = Math.min(total, shown + Math.max(1, Math.ceil((total - shown) / 3)));
       lastTick = t;
@@ -270,7 +274,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     renderScore(t);
     frames++;
     root.dataset.frames = String(frames);
-    const busy = effects.length > 0 || shown < total || t < gainUntil;
+    root.dataset.bolts = String(bolts.length);
+    const busy = bolts.length > 0 || bursts.length > 0 || shown < total || t < gainUntil;
     root.dataset.animating = String(busy);
     if (busy) raf = requestAnimationFrame(frame);
   }
@@ -279,20 +284,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
   // ------------------------------------------------------------ firing
   function shoot() {
     const t = now();
-    combo = t - lastShot <= COMBO_MS ? Math.min(COMBO_CAP, combo + 1) : 1;
+    combo = t - lastShot <= COMBO_MS ? Math.min(COMBO_CAP, combo + 1) : 1;   // combo counts pinches
     lastShot = t;
-    const points = combo;                           // every shot scores; the combo multiplies
-    total = Math.min(Number.MAX_SAFE_INTEGER, total + points);
     shots++;
     root.dataset.shots = String(shots);
-    try { localStorage.setItem(`${storagePrefix}:score`, String(total)); } catch { /* storage full or off: keep playing */ }
-    effects.push({ id: shots, t0: t, combo });
-    gainUntil = t + GAIN_FLASH_MS;
-    renderCombo();
+    bolts.push({ id: shots, t0: t, side: shots % 2 === 1 ? 1 : -1, combo });  // R, L, R, ...
+    root.dataset.bolts = String(bolts.length);
     clearTimeout(comboTimer);
-    comboTimer = setTimeout(() => { combo = 0; renderCombo(); }, COMBO_MS + 20);
-    drawFx(t);                                      // first beam pixels on this very task
-    renderScore(t);
+    comboTimer = setTimeout(() => { combo = 0; shownCombo = 0; renderCombo(); }, COMBO_MS + 20);
+    drawFx(t);                                      // the bolt appears on this very task
     wake();
   }
 
@@ -313,15 +313,24 @@ export function mount(root, { storagePrefix = APP } = {}) {
     shoot();
   });
 
+  // AC-8 (BUG-1): on hide, stop drawing and credit + save every
+  // bolt still in flight right away, and publish the new total at once, so a
+  // shot is never lost even if the app is killed while hidden. (Not on
+  // pagehide: a reload must not write an old total over cleared storage.)
+  function flush() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    const t = now();
+    while (bolts.length) land(bolts.shift(), t);
+    bursts.length = 0;
+    gainUntil = 0;
+    shown = total;
+    renderScore(t);                                 // land() already saved each credited shot; never rewrite otherwise
+    root.dataset.bolts = '0';
+    root.dataset.animating = 'false';
+  }
   function onVisibility() {
-    if (document.hidden) {
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
-      effects.length = 0;                           // a beam mid-flight just ends
-      shown = total;
-      root.dataset.animating = 'false';
-      return;
-    }
+    if (document.hidden) { flush(); return; }
     if (!root.contains(document.activeElement)) fire.focus({ preventScroll: true });
     drawFx(now());
     renderScore(0);
@@ -334,6 +343,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   renderScore(0);
   renderCombo();
   root.dataset.shots = '0';
+  root.dataset.bolts = '0';
   root.dataset.frames = '0';
   root.dataset.animating = 'false';
   fire.focus({ preventScroll: true });
