@@ -1,0 +1,95 @@
+/* Laser Shooter layout. Look comes from kit/px.css; everything is under .ls
+   (ids ls-*) so the shooter can be mounted inside the modular HUD later.
+   Additive display: black is see-through, so the world shows around the
+   sight. No fills, only thin bright pixel art. */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; inline-size: 100%; block-size: 100%; background: #000; }
+body { overflow: hidden; color: var(--px-fg); }
+
+.ls {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+}
+
+/* Beams and bursts: one pixel canvas over the whole view, behind the sight,
+   never hit-tested (it can't cover the control). Sized and placed by app.js
+   in whole art pixels. */
+.ls-fx {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  z-index: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Score: always visible, top center, big pixel digits. */
+.ls-score {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-start: clamp(16px, 4vmin, 28px);
+  margin: 0;
+  text-align: center;
+  font-size: var(--px-fs-l);
+  line-height: 1.1;
+  color: var(--px-white);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* A gain flashes the digits yellow for a moment (set by app.js, stepped). */
+.ls-score.is-gain { color: var(--px-yellow); }
+
+/* Combo: "x3" under the score, only while a streak is running. */
+.ls-combo {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-start: calc(clamp(16px, 4vmin, 28px) + var(--px-fs-l) * 1.2);
+  margin: 0;
+  text-align: center;
+  font-size: var(--px-fs-m);
+  line-height: 1.1;
+  color: var(--px-amber);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ls-combo.is-hot { color: var(--px-yellow); }
+
+/* The sight is the fire button. app.js places it so its center pixel is the
+   display's center pixel (the beams' meeting point). Transparent face. */
+.ls-fire {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  outline: none;
+  /* Not focused (e.g. after an interruption): the sight dims, so the wearer
+     can tell select won't fire until it is back. */
+  filter: brightness(0.55);
+  -webkit-tap-highlight-color: transparent;
+}
+/* Focus is the cursor: the focused sight is at full brightness. The sight is
+   the only control and is focused from launch. */
+.ls-fire:focus,
+.ls-fire:focus-visible {
+  outline: none;
+  filter: none;
+}
+.ls-sight {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

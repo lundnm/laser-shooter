@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Pinch to fire an 8-bit red laser at whatever you're looking at, through a sniper sight, and rack up points.">
+  <meta name="mrbd-web-app-capable" content="yes">
+  <meta name="application-name" content="Laser Shooter">
+  <title>Laser Shooter</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="preload" href="kit/px-font-bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="kit/px.css?v=1">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <!-- One screen. The sight is the only control: select (pinch) fires.
+       Arrows, Back and the system menu are left to the system. The beam
+       canvas sits behind the sight and never takes input. -->
+  <main id="ls-app" class="ls px-font" data-app="laser-shooter">
+    <canvas id="ls-fx" class="ls-fx" aria-hidden="true"></canvas>
+    <p id="ls-score" class="ls-score" aria-label="Score">0</p>
+    <p id="ls-combo" class="ls-combo" aria-hidden="true"></p>
+    <button type="button" id="ls-fire" class="ls-fire" aria-label="Fire laser">
+      <canvas id="ls-sight" class="ls-sight" aria-hidden="true"></canvas>
+    </button>
+  </main>
+  <script type="module" src="app.js?v=2"></script>
+</body>
+</html>

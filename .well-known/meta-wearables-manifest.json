@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Laser Shooter",
+  "description": "Pinch to fire an 8-bit red laser at whatever you're looking at, through a sniper sight, and rack up points.",
+  "appearance": {
+    "theme_color": "#FF2A5F",
+    "icon": {
+      "src": "../icon.png",
+      "type": "monochrome"
+    }
+  }
+}

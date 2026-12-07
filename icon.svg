@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="crispEdges">
+  <!-- Monochrome app glyph (white on transparent): an 8-bit sniper sight.
+       The glasses tint it with theme_color. -->
+  <g fill="#fff">
+    <!-- ring, built from pixel blocks -->
+    <path d="M96 32h64v16h-64zM64 48h32v16h-32zM160 48h32v16h-32zM48 64h16v32h-16zM192 64h16v32h-16zM32 96h16v64h-16zM208 96h16v64h-16zM48 160h16v32h-16zM192 160h16v32h-16zM64 192h32v16h-32zM160 192h32v16h-32zM96 208h64v16h-64z"/>
+    <!-- crosshair with a center gap -->
+    <path d="M120 56h16v48h-16zM120 152h16v48h-16zM56 120h48v16h-48zM152 120h48v16h-48z"/>
+    <!-- center dot -->
+    <path d="M120 120h16v16h-16z"/>
+  </g>
+</svg>
