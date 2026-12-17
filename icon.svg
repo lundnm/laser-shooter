@@ -1,12 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" shape-rendering="crispEdges">
-  <!-- Monochrome app glyph (white on transparent): an 8-bit sniper sight.
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Monochrome app glyph (white on transparent): the Holo-Scope.
        The glasses tint it with theme_color. -->
-  <g fill="#fff">
-    <!-- ring, built from pixel blocks -->
-    <path d="M96 32h64v16h-64zM64 48h32v16h-32zM160 48h32v16h-32zM48 64h16v32h-16zM192 64h16v32h-16zM32 96h16v64h-16zM208 96h16v64h-16zM48 160h16v32h-16zM192 160h16v32h-16zM64 192h32v16h-32zM160 192h32v16h-32zM96 208h64v16h-64z"/>
-    <!-- crosshair with a center gap -->
-    <path d="M120 56h16v48h-16zM120 152h16v48h-16zM56 120h48v16h-48zM152 120h48v16h-48z"/>
-    <!-- center dot -->
-    <path d="M120 120h16v16h-16z"/>
+  <g fill="none" stroke="#fff" stroke-linecap="butt">
+    <circle cx="128" cy="128" r="72" stroke-width="12"/>
+    <path d="M128 56v38M128 162v38M56 128h38M162 128h38" stroke-width="20"/>
+    <path d="M128 94v18M128 144v18M94 128h18M144 128h18" stroke-width="8"/>
+    <path d="M30 70V30h40M186 30h40v40M226 186v40h-40M70 226H30v-40" stroke-width="14" stroke-linecap="square"/>
   </g>
+  <circle cx="128" cy="128" r="9" fill="#fff"/>
 </svg>

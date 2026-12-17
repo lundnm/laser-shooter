@@ -1,67 +1,150 @@
-/* Laser Shooter layout. Look comes from kit/px.css; everything is under .ls
-   (ids ls-*) so the shooter can be mounted inside the modular HUD later.
-   Additive display: black is see-through, so the world shows around the
-   sight. No fills, only thin bright pixel art. */
+/* Laser Shooter v5 "Holo-Scope". Everything is under .ls (ids ls-*) so the
+   shooter can be mounted inside the modular HUD later.
+   Additive display: black is see-through. Only glowing lines and numerals,
+   no fills. Sizes come from --ls-u (1% of the real short side, set by app.js
+   from the measured viewport) with 1vmin as the no-JS fallback. */
 
-* { box-sizing: border-box; }
-html, body { margin: 0; inline-size: 100%; block-size: 100%; background: #000; }
-body { overflow: hidden; color: var(--px-fg); }
-
-.ls {
-  position: relative;
-  inline-size: 100%;
-  block-size: 100%;
-  overflow: hidden;
+@font-face {
+  /* Orbitron 700 (SIL OFL 1.1, see holo-font-OFL.txt), subset to ASCII and
+     renamed as the licence asks for modified versions. Bundled and cached. */
+  font-family: 'LS Holo';
+  src: url('holo-font.woff2?v=6') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
 }
 
-/* Beams and bursts: one pixel canvas over the whole view, behind the sight,
-   never hit-tested (it can't cover the control). Sized and placed by app.js
-   in whole art pixels. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: var(--ls-h, 100vh);
+  background: #000;
+}
+body { overflow: hidden; color: #e6faff; }
+
+.ls {
+  --u: var(--ls-u, 1vmin);
+  --ice: #e6faff;
+  --ice-glow: rgba(110, 215, 255, 0.55);
+  --red: #ff2a32;
+  --amber: #ffb43c;
+  position: relative;
+  inline-size: 100%;
+  block-size: var(--ls-h, 100vh);
+  overflow: hidden;
+  font-family: 'LS Holo', ui-monospace, monospace;
+  font-weight: 700;
+}
+
+/* Bolts, impacts and milestone shockwaves: one canvas over the whole view,
+   behind the scope button, never hit-tested. */
 .ls-fx {
   position: absolute;
   inset-inline-start: 0;
   inset-block-start: 0;
   z-index: 0;
   pointer-events: none;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
-/* Score: always visible, top center, big pixel digits. */
+/* Score: top center, big glowing numerals. */
 .ls-score {
   position: absolute;
   z-index: 1;
   inset-inline: 0;
-  inset-block-start: clamp(16px, 4vmin, 28px);
+  inset-block-start: max(10px, calc(var(--u) * 3));
   margin: 0;
   text-align: center;
-  font-size: var(--px-fs-l);
-  line-height: 1.1;
-  color: var(--px-white);
+  font-size: max(44px, calc(var(--u) * 10));
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--ice);
+  text-shadow: 0 0 calc(var(--u) * 1.2) var(--ice-glow), 0 0 2px #fff;
   white-space: nowrap;
   pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  transition: text-shadow 180ms ease-out, color 180ms ease-out;
 }
-/* A gain flashes the digits yellow for a moment (set by app.js, stepped). */
-.ls-score.is-gain { color: var(--px-yellow); }
+/* A landed hit: the numerals flare. */
+.ls-score.is-gain {
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 2.2) rgba(150, 230, 255, 0.95), 0 0 calc(var(--u) * 0.6) #fff;
+  transition: none;
+}
+.ls.is-overdrive .ls-score.is-gain {
+  text-shadow: 0 0 calc(var(--u) * 2.4) rgba(255, 70, 60, 0.95), 0 0 calc(var(--u) * 0.6) #fff;
+}
+/* Boot: the numerals flicker on with the scope. */
+.ls.is-booting .ls-score { animation: ls-flicker 900ms steps(1, end) both; }
+@keyframes ls-flicker {
+  /* Lowest step 0.45: the text never reads as dark/invisible to the audit
+     (BUG-1); the flicker lives mostly in the glow. */
+  0% { opacity: 0.45; text-shadow: none; } 30% { opacity: 0.85; } 36% { opacity: 0.5; text-shadow: none; }
+  48% { opacity: 1; } 54% { opacity: 0.6; text-shadow: none; } 62%, 100% { opacity: 1; }
+}
 
-/* Combo: "x3" under the score, only while a streak is running. */
+/* Combo: "x3" under the score while a streak is running; "MAX" at x10. */
 .ls-combo {
   position: absolute;
   z-index: 1;
   inset-inline: 0;
-  inset-block-start: calc(clamp(16px, 4vmin, 28px) + var(--px-fs-l) * 1.2);
+  inset-block-start: calc(max(10px, calc(var(--u) * 3)) + max(44px, calc(var(--u) * 10)) + var(--u) * 0.6);
   margin: 0;
-  text-align: center;
-  font-size: var(--px-fs-m);
-  line-height: 1.1;
-  color: var(--px-amber);
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: calc(var(--u) * 1.6);
+  font-size: max(22px, calc(var(--u) * 5));
+  line-height: 1;
+  color: var(--amber);
+  text-shadow: 0 0 calc(var(--u) * 1) rgba(255, 150, 40, 0.7);
   white-space: nowrap;
   pointer-events: none;
 }
-.ls-combo.is-hot { color: var(--px-yellow); }
+.ls-combo.is-hot { color: #ff6a3c; text-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 60, 40, 0.85); }
+.ls-max {
+  display: none;
+  font-size: max(20px, calc(var(--u) * 3.6));
+  letter-spacing: 0.12em;
+  color: #fff;
+  padding: 2px calc(var(--u) * 1);
+  border: 2px solid var(--red);
+  border-radius: 3px;
+  box-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 40, 40, 0.8), inset 0 0 calc(var(--u) * 0.8) rgba(255, 40, 40, 0.6);
+  text-shadow: 0 0 calc(var(--u) * 1) rgba(255, 60, 60, 0.9);
+  animation: ls-pulse 500ms ease-in-out infinite alternate;
+}
+.ls-combo.is-max .ls-max { display: inline-block; }
+@keyframes ls-pulse { from { opacity: 0.65; } to { opacity: 1; } }
 
-/* The sight is the fire button. app.js places it so its center pixel is the
-   display's center pixel (the beams' meeting point). Transparent face. */
+/* Milestone: "10K" below the scope for ~1.6 s. */
+.ls-milestone {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-start: calc(50% + var(--u) * 30);
+  margin: 0;
+  text-align: center;
+  font-size: max(30px, calc(var(--u) * 7));
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 60, 50, 0.95), 0 0 calc(var(--u) * 0.5) #fff;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+.ls-milestone.is-on { animation: ls-milestone 1600ms cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes ls-milestone {
+  0% { opacity: 0; transform: scale(1.8); letter-spacing: 0.5em; }
+  14% { opacity: 1; transform: scale(1); letter-spacing: 0.08em; }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: scale(0.96); }
+}
+
+/* The scope is the fire button. app.js places it so the canvas center is the
+   display center. Transparent face. */
 .ls-fire {
   position: absolute;
   z-index: 2;
@@ -69,27 +152,30 @@ body { overflow: hidden; color: var(--px-fg); }
   padding: 0;
   margin: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 50%;
   background: transparent;
   color: inherit;
   cursor: default;
   outline: none;
-  /* Not focused (e.g. after an interruption): the sight dims, so the wearer
+  /* Not focused (e.g. after an interruption): the scope dims, so the wearer
      can tell select won't fire until it is back. */
-  filter: brightness(0.55);
+  opacity: 0.5;
   -webkit-tap-highlight-color: transparent;
 }
-/* Focus is the cursor: the focused sight is at full brightness. The sight is
-   the only control and is focused from launch. */
+/* Focus is the cursor: the focused scope is at full brightness. It is the
+   only control and is focused from launch. */
 .ls-fire:focus,
 .ls-fire:focus-visible {
   outline: none;
-  filter: none;
+  opacity: 1;
 }
 .ls-sight {
   display: block;
   inline-size: 100%;
   block-size: 100%;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ls.is-booting .ls-score { animation: none; }
+  .ls-max { animation: none; }
 }

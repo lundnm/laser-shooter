@@ -6,15 +6,12 @@
 const PREFIX = 'laser-shooter-';
 // Bump on every deploy that changes a precached file; activation deletes
 // older laser-shooter- caches.
-const CACHE = `${PREFIX}v4`;
+const CACHE = `${PREFIX}v6`;
 const SHELL = [
   './',
   './style.css',
   './app.js',
-  './kit/px.css',
-  './kit/px-font.woff2',
-  './kit/px-font-bold.woff2',
-  './kit/palette.js',
+  './holo-font.woff2',
   './favicon.png',
 ];
 const TIMEOUT_MS = 3500;
