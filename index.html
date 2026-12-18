@@ -9,14 +9,15 @@
   <title>Laser Shooter</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preload" href="holo-font.woff2?v=6" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="status-line.css?v=1">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <!-- One screen. The scope is the only control: select (pinch) fires.
        Arrows, Back and the system menu are left to the system. The effects
        canvas sits behind the scope button and never takes input; the score,
        combo and milestone labels sit above and below it, never over it. -->
-  <main id="ls-app" class="ls" data-app="laser-shooter">
+  <main id="ls-app" class="ls" data-app="laser-shooter" data-sl-host>
     <canvas id="ls-fx" class="ls-fx" aria-hidden="true"></canvas>
     <p id="ls-score" class="ls-score" aria-label="Score">0</p>
     <p id="ls-combo" class="ls-combo" aria-hidden="true"><span id="ls-combo-n" class="ls-combo-n"></span><span id="ls-max" class="ls-max">MAX</span></p>
@@ -25,6 +26,7 @@
     </button>
     <p id="ls-milestone" class="ls-milestone" aria-live="polite"></p>
   </main>
-  <script type="module" src="app.js?v=6"></script>
+  <script src="status-line.js?v=1" data-key="laser-shooter" defer></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

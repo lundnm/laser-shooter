@@ -169,6 +169,17 @@ body { overflow: hidden; color: #e6faff; }
   outline: none;
   opacity: 1;
 }
+/* r5 status line (AC-14): bottom edge (the score owns the top), ice-white
+   with a faint cyan tint in the holo numerals, dimmer than the scope, never red. */
+.ls .sl {
+  inset-block-start: auto;
+  inset-block-end: var(--sl-edge);
+  --sl-font: 'LS Holo', ui-monospace, monospace;
+  --sl-weight: 700;
+  --sl-tracking: 0.1em;
+  --sl-color: rgba(205, 240, 255, 0.5);
+  --sl-glow: 0 0 6px rgba(110, 215, 255, 0.3);
+}
 .ls-sight {
   display: block;
   inline-size: 100%;
