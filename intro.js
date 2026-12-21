@@ -107,24 +107,90 @@ function bloom(ctx, x, y, r, col, a) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
 }
 
+// r8 (AC-26): some of the orbit stars never leave. CARRY are the ones in view
+// when the intro ends; they fade from the intro's look into three depth layers
+// and become the run's starfield. At field time 0 they are exactly where the
+// intro left them, so there is no jump into ready or into the run.
+const DY_END = -(540 + 24) * 0.55;    // drawOutside's star offset at INTRO_MS
+const BOX = 1080;                     // wrap box, virtual units (view = 1000)
+const LAYERS = [                      // size px, brightness, drift (virtual px/s)
+  { r: 1.5, a: 0.42, v: 14 }, { r: 2.0, a: 0.56, v: 36 }, { r: 2.6, a: 0.64, v: 80 },
+];
+const CARRY = new Set();
+STARS.forEach((s, i) => {
+  const y = s.y + DY_END;
+  if (hash(i, 9) > 0.72 || s.x < -40 || s.x > 1040 || y < -40 || y > 1040) return;
+  const h = hash(i, 8);
+  s.layer = h < 0.5 ? 0 : h < 0.82 ? 1 : 2;
+  CARRY.add(i);
+});
+const STAR = [206, 224, 255];
+const smooth = (p) => { p = cl(p); return p * p * (3 - 2 * p); };
+/** 0 inside the scope, behind the numeral and behind the text columns; 1 in open space. */
+function openSky(x, y) {
+  const dx = x - 500, dy = y - 500;
+  const ring = smooth((Math.hypot(dx, dy) - 285) / 60);
+  if (ring <= 0) return 0;
+  const side = smooth((Math.abs(dx) - 270) / 60);
+  return ring * Math.max(side, smooth((y - 235) / 30) * smooth((775 - y) / 30));
+}
+function fieldStar(ctx, U, L, x, y, a) {
+  const r = L.r * U;
+  ctx.fillStyle = rgba(STAR, a);
+  if (L.r > 2) { ctx.beginPath(); ctx.arc(x, y, r / 2 + 0.2 * U, 0, TAU); ctx.fill(); } else ctx.fillRect(x - r / 2, y - r / 2, r, r);
+}
+/** The run's starfield at field time ms (a pure function, so it can hold still
+ *  and seek). `fronts` = [x, y, radius, push] in CSS px: passing shockwaves. */
+export function drawField(ctx, W, H, S, ms, fronts = []) {
+  const k = S / 1000, U = 1 / k;
+  ctx.save();
+  ctx.translate((W - S) / 2, (H - S) / 2); ctx.scale(k, k);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const i of CARRY) {
+    const s = STARS[i], L = LAYERS[s.layer], d = (L.v * ms) / 1000;
+    let x = ((s.x - d + 40) % BOX + BOX) % BOX - 40, y = ((s.y + DY_END + d * 0.24 + 40) % BOX + BOX) % BOX - 40;
+    let a = L.a;
+    for (const [fx, fy, fr, amp] of fronts) {
+      const vx = x * k + (W - S) / 2 - fx, vy = y * k + (H - S) / 2 - fy, dist = Math.hypot(vx, vy) || 1, q = (dist - fr) / 34;
+      if (q > -3 && q < 1.5) { const g = Math.exp(-q * q); x += (vx / dist) * amp * g * U; y += (vy / dist) * amp * g * U; }
+    }
+    a *= openSky(x, y);
+    if (a > 0.01) fieldStar(ctx, U, L, x, y, a);
+  }
+  ctx.restore();
+}
+/** The same stars during the intro's last beat, settling into the field look. */
+function drawCarry(ctx, t, U, dy) {
+  const q = smooth(seg(t, 8300, 9500));
+  for (const i of CARRY) {
+    const s = STARS[i], y = s.y + dy, L = LAYERS[s.layer];
+    if (q < 1) drawStar(ctx, s, y, t, U, 1 - q);
+    if (q > 0) fieldStar(ctx, U, L, s.x, y, q * L.a * openSky(s.x, y));
+  }
+}
+function drawStar(ctx, s, y, t, U, alpha) {
+  const tw = 0.75 + 0.25 * Math.sin(t / 420 + s.tw);
+  const a = alpha * s.b * tw;
+  const col = s.tint < 0.15 ? [255, 226, 190] : s.tint < 0.35 ? [190, 220, 255] : [235, 246, 255];
+  if (s.b > 0.7) {
+    dot(ctx, s.x, y, 1.6 * U, col, a);
+    dot(ctx, s.x, y, 4.5 * U, col, a * 0.12);
+  } else {
+    ctx.fillStyle = rgba(col, a);
+    ctx.fillRect(s.x - 0.8 * U, y - 0.8 * U, 1.6 * U, 1.6 * U);
+  }
+}
 function drawStars(ctx, t, U, alpha, dy, maxY) {
   if (alpha <= 0) return;
   for (let i = 0; i < STARS.length; i++) {
     const s = STARS[i];
     const y = s.y + dy;
     if (y < -10 || y > maxY || s.x < -10 || s.x > 1010) continue;
-    const tw = 0.75 + 0.25 * Math.sin(t / 420 + s.tw);
-    const a = alpha * s.b * tw;
-    const col = s.tint < 0.15 ? [255, 226, 190] : s.tint < 0.35 ? [190, 220, 255] : [235, 246, 255];
-    if (s.b > 0.7) {
-      dot(ctx, s.x, y, 1.6 * U, col, a);
-      dot(ctx, s.x, y, 4.5 * U, col, a * 0.12);
-    } else {
-      ctx.fillStyle = rgba(col, a);
-      ctx.fillRect(s.x - 0.8 * U, y - 0.8 * U, 1.6 * U, 1.6 * U);
-    }
+    if (t >= CARRY_AT && CARRY.has(i)) continue;     // drawn by drawCarry from here on
+    drawStar(ctx, s, y, t, U, alpha);
   }
 }
+const CARRY_AT = 8000;
 
 // ===================================================== the cockpit (B–D)
 // The canopy window, as a path, scaled by fs about (500, 520).
@@ -156,6 +222,7 @@ function drawOutside(ctx, t, U) {
   const pitchDy = (1180 - limbY) * 0.55;
   const roll = -0.085 * Math.sin(Math.PI * seg(t, 4800, 7600));
   const worldA = 1 - seg(t, 8700, 9600);
+  if (t >= CARRY_AT) drawCarry(ctx, t, U, -pitchDy);
   if (worldA <= 0) return;
 
   ctx.save();

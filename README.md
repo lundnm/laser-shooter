@@ -1,6 +1,6 @@
 # Laser Shooter: Holo-Scope Strike Runs
 
-A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens on a 10-second first-person intro: you walk the gantry at night, climb into the ship, launch into orbit, and your visor's targeting system comes on. From there the holographic sniper scope sits in front of whatever you're looking at, and glowing asteroids tumble through it. Lead your shots, chain hits, don't overheat, and beat your best in 60-second runs.
+A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens on a 10-second first-person intro: you walk the gantry at night, climb into the ship, launch into orbit, and your visor's targeting system comes on. From there the holographic sniper scope sits in front of whatever you're looking at, and solid, sunlit asteroids tumble through it against a drifting starfield. Hit one and it cracks open and bursts into chunks. Lead your shots, chain hits, don't overheat, and beat your best in 60-second runs.
 
 **Launch URL:** https://lundnm.github.io/laser-shooter/
 
@@ -38,7 +38,8 @@ Saved on the device only (`localStorage`): lifetime total (`laser-shooter:score`
 | File | Purpose |
 |---|---|
 | `index.html`, `style.css`, `app.js` | The game: scope, drones, bolts, heat, runs, ranks |
-| `intro.js`, `intro.ogg` | The launch intro (procedural canvas art) and its soundtrack |
+| `intro.js`, `intro.ogg` | The launch intro and the starfield (procedural canvas art), and the intro's soundtrack |
+| `rocks.js` | The 3D asteroids and chunks: a small software renderer, no library |
 | `sfx-laser.ogg`, `sfx-hit.ogg`, `sfx-burst.ogg` | Gameplay sounds (laser, asteroid hit, Burst) |
 | `status-line.js`, `status-line.css` | Time and temperature line |
 | `holo-font.woff2` | Numerals (Orbitron, SIL Open Font License, see `holo-font-OFL.txt`) |

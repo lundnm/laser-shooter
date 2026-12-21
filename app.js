@@ -1,5 +1,5 @@
-// Laser Shooter v6 "Holo-Scope: Strike Runs" for Meta Ray-Ban Display
-// (brief r6.2).
+// Laser Shooter "Holo-Scope: Strike Runs" for Meta Ray-Ban Display
+// (brief r8, "Rock and light": rocks.js draws the rocks, intro.js the stars).
 //
 // - Launch: a ~10 s first-person intro (intro.js) in one continuous take:
 //   boarding, launch, orbit, then "looking through the glasses": the
@@ -21,7 +21,8 @@
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=12';
+import { drawIntro, drawField, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=14';
+import { createRockField, CHUNK_KINDS } from './rocks.js?v=14';
 
 const APP = 'laser-shooter';
 export const COMBO_CAP = 10;
@@ -41,6 +42,9 @@ const RANKUP_MS = 2600;           // AC-18d: rank-up banner ~2–3 s
 const SKIP_FADE_MS = 300;         // AC-19: skip dissolve ≤ 0.3 s
 const HIT_R = 44 / 600;           // D12: hit radius as a fraction of S
 const DEBRIS_MS = 800;
+const SPLIT_MS = 120;             // AC-27: puncture + cracks, then the rock splits
+const MUZZLE_MS = 110;            // short flash at the corner a bolt leaves from
+const RM_FADE_MS = 180;           // prefers-reduced-motion: a hit rock just fades
 const FLOAT_MS = 750;
 const FIZZLE_MS = 260;
 const BURST_CAP = 3;              // AC-21c / D30
@@ -195,46 +199,30 @@ function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }, gold = fa
   }
 }
 
-/** A target asteroid (r7.1, Quote 12): an irregular rocky outline (7–12
- *  uneven vertices) with 2–3 crater marks, in the lime-gold glow family
- *  (hue ≈ 78°: never red, never the scope's ice-white). `shape` picks the
- *  outline; (x, y) px, r = radius px, rot = tumble angle, a = alpha. */
-const ROCK = [215, 255, 120];
-const ROCK_RIM = [232, 255, 165];
-function rockShape(shape) {
-  const n = 7 + Math.floor(hash(shape, 101) * 6);
-  const pts = [];
-  for (let i = 0; i < n; i++) {
-    const an = (i / n) * Math.PI * 2 + (hash(shape, 200 + i) - 0.5) * (Math.PI / n) * 0.9;
-    pts.push([an, 0.6 + 0.4 * hash(shape, 300 + i) ** 0.8]);
+/** Target asteroids (r8, AC-25): solid lit rocks, drawn by rocks.js, in the
+ *  lime family (hue ~70-85). ROCK colours the dust. The drawn size is still
+ *  r7.3's: `rockRadius` gives the mean half-width that shape's old outline
+ *  had (hull perimeter / pi / 2, plus its stroke), so size and feel match. */
+const ROCK = [222, 246, 134];
+const RADII = new Map();
+function rockRadius(shape, r) {
+  let k = RADII.get(shape);
+  if (k == null) {
+    const n = 7 + Math.floor(hash(shape, 101) * 6), pts = [];
+    for (let i = 0; i < n; i++) {
+      const an = (i / n) * Math.PI * 2 + (hash(shape, 200 + i) - 0.5) * (Math.PI / n) * 0.9, q = 0.6 + 0.4 * hash(shape, 300 + i) ** 0.8;
+      pts.push([Math.cos(an) * q, Math.sin(an) * q]);
+    }
+    let sum = 0;                                     // mean support width of the outline
+    for (let a = 0; a < 90; a++) {
+      const c = Math.cos((a * Math.PI) / 45), s = Math.sin((a * Math.PI) / 45);
+      sum += Math.max(...pts.map(([x, y]) => x * c + y * s));
+    }
+    k = (sum / 90) * (0.95 + 0.17 * hash(shape, 103));
+    if (RADII.size > 200) RADII.clear();
+    RADII.set(shape, k);
   }
-  const craters = [];
-  const nc = 2 + (hash(shape, 102) < 0.5 ? 1 : 0);
-  for (let i = 0; i < nc; i++) {
-    const an = hash(shape, 400 + i) * Math.PI * 2, d = 0.15 + 0.3 * hash(shape, 410 + i);
-    craters.push([Math.cos(an) * d, Math.sin(an) * d, 0.12 + 0.1 * hash(shape, 420 + i), hash(shape, 430 + i) * Math.PI * 2]);
-  }
-  return { pts, craters, size: 0.95 + 0.17 * hash(shape, 103) };
-}
-const ROCKS = new Map();
-const rockOf = (shape) => { let r = ROCKS.get(shape); if (!r) { r = rockShape(shape); if (ROCKS.size > 64) ROCKS.clear(); ROCKS.set(shape, r); } return r; };
-function drawAsteroid(ctx, x, y, r, rot, a, shape = 0) {
-  if (a <= 0) return;
-  const rk = rockOf(shape), R = r * rk.size;
-  ctx.save();
-  ctx.translate(x, y); ctx.rotate(rot);
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  ctx.beginPath();
-  rk.pts.forEach(([an, k], i) => { const px = Math.cos(an) * R * k, py = Math.sin(an) * R * k; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
-  ctx.closePath();
-  ctx.fillStyle = rgba(ROCK, 0.06 * a); ctx.fill();                     // the faintest interior tint
-  ctx.lineWidth = 8; ctx.strokeStyle = rgba(ROCK, 0.18 * a); ctx.stroke();
-  ctx.lineWidth = 2.8; ctx.strokeStyle = rgba(ROCK_RIM, 0.95 * a); ctx.stroke();
-  for (const [cxr, cyr, cr, ca] of rk.craters) {                       // craters: open arcs
-    ctx.beginPath(); ctx.arc(cxr * R, cyr * R, cr * R, ca, ca + Math.PI * 1.45);
-    ctx.lineWidth = 2; ctx.strokeStyle = rgba(ROCK, 0.75 * a); ctx.stroke();
-  }
-  ctx.restore();
+  return r * k + 1.4;
 }
 
 // --------------------------------------------------------------------- mount
@@ -247,7 +235,12 @@ export function mount(root, { storagePrefix = APP } = {}) {
   const line1 = $('#ls-line1'), line2 = $('#ls-line2'), line3 = $('#ls-line3');
   const pips = [...root.querySelectorAll('.ls-pip')];
   const fctx = fx.getContext('2d'), sctx = sight.getContext('2d');
-  const now = () => performance.now();
+  // The app clock. lsTest.freeze()/step()/unfreeze() can hold and seek it, so
+  // every moving thing (rocks, stars, hits) can be captured repeatably (AC-28g).
+  let frozen = null, clockOff = 0;
+  const now = () => (frozen != null ? frozen : performance.now() - clockOff);
+  const reduced = (() => { try { return window.matchMedia('(prefers-reduced-motion: reduce)'); } catch { return { matches: false }; } })();
+  const field = createRockField(doc);
   const K = (k) => `${storagePrefix}:${k}`;
 
   let W = 600, H = 600, S = 600, cx = 300, cy = 300, D = 336, dpr = 1;
@@ -280,7 +273,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let recoilT0 = -Infinity, clickT0 = -Infinity;
   let shots = 0, runShots = 0, hits = 0, misses = 0, overheats = 0;
   const drones = [], bolts = [], impacts = [], debris = [], fizzles = [], floats = [], waves = [], blasts = [];
-  let raf = 0, frames = 0;
+  let raf = 0, frames = 0, starBase = 0, lastFrame = 0, gapMax = 0, gapSum = 0, gapN = 0;
 
   // ---------------------------------------------------------------- layout
   function buildBody() {
@@ -361,7 +354,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (!o.from) planArrow({ id, t0, dur, ax, ay, dx, dy, L, curve, pre: 0 }, rt, o.centerIn == null);
     // Tumble 10–40°/s (visual only). The held object keeps shape 0 so the
     // first run's first asteroid is the same rock the intro showed.
-    return { id, t0: t0 + (o.from ? 0 : pendingPre), dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1, spinRate: (10 + 30 * rng()) * Math.PI / 180 / 1000, shape: o.from ? 0 : 1 + Math.floor(rng() * 1e6) };
+    return { id, t0: t0 + (o.from ? 0 : pendingPre), dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1, spinRate: (10 + 30 * rng()) * Math.PI / 180 / 1000, shape: o.from ? 0 : 1 + Math.floor(rng() * 1e6), kind: o.from ? 0 : 1 + (id % 5) };
   }
   let pendingPre = 0;
   /** Outline of a drone inside the view at path fraction u (S units). */
@@ -562,6 +555,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const dx = cx - x0, dy = cy - y0, len = Math.hypot(dx, dy);
     return { x0, y0, ux: dx / len, uy: dy / len, len };
   }
+  /** A filled streak from (x0,y0) of width w0 to a round nose at (x1,y1) of width w1. */
+  function taper(ctx, x0, y0, x1, y1, w0, w1) {
+    const an = Math.atan2(y1 - y0, x1 - x0), nx = -Math.sin(an), ny = Math.cos(an);
+    ctx.beginPath();
+    ctx.moveTo(x0 + (nx * w0) / 2, y0 + (ny * w0) / 2);
+    ctx.lineTo(x0 - (nx * w0) / 2, y0 - (ny * w0) / 2);
+    ctx.arc(x1, y1, w1 / 2, an - Math.PI / 2, an + Math.PI / 2);
+    ctx.closePath(); ctx.fill();
+  }
   function drawBolt(ctx, bolt, t) {
     const s = clamp01((t - bolt.t0) / BOLT_MS);
     const f = 1 - (1 - s) ** 1.2;
@@ -575,12 +577,27 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const tx = hx - g.ux * L, ty = hy - g.uy * L;
     const tr = Math.min(d - L, L * 1.4);
     ctx.lineCap = 'round';
+    // Muzzle flash: a short burst of light at the corner this bolt left from.
+    const mz = (t - bolt.t0) / MUZZLE_MS;
+    if (mz < 1 && !reduced.matches) {
+      const R = (0.055 + 0.05 * mz) * S * (od ? 1.2 : 1), k = (1 - mz) ** 1.5;
+      const gr = ctx.createRadialGradient(g.x0, g.y0, 0, g.x0, g.y0, R);
+      gr.addColorStop(0, `rgba(255,244,240,${k})`); gr.addColorStop(0.3, `rgba(255,70,64,${0.75 * k})`); gr.addColorStop(1, 'rgba(255,24,32,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(g.x0, g.y0, R, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(255,90,80,${0.8 * k})`;
+      for (const off of [-0.42, 0.42, -0.8, 0.8]) {
+        const co = Math.cos(off), si = Math.sin(off), ux = g.ux * co - g.uy * si, uy = g.ux * si + g.uy * co;
+        taper(ctx, g.x0 + ux * R * (off * off < 0.3 ? 1.5 : 1.05), g.y0 + uy * R * (off * off < 0.3 ? 1.5 : 1.05), g.x0, g.y0, 0, w * 0.55);
+      }
+    }
+    // Tapering trail: full at the bolt, gone at its tail. Always shorter than
+    // the way flown, so bolts stay separate (never a beam).
     if (tr > 1) {
       const ex = tx - g.ux * tr, ey = ty - g.uy * tr;
-      const grad = ctx.createLinearGradient(tx, ty, ex, ey);
-      grad.addColorStop(0, 'rgba(255,40,44,0.55)'); grad.addColorStop(1, 'rgba(255,40,44,0)');
-      ctx.strokeStyle = grad; ctx.lineWidth = w * 0.7;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(ex, ey); ctx.stroke();
+      const grad = ctx.createLinearGradient(hx, hy, ex, ey);
+      grad.addColorStop(0, 'rgba(255,40,44,0.75)'); grad.addColorStop(0.45, 'rgba(255,34,40,0.4)'); grad.addColorStop(1, 'rgba(255,34,40,0)');
+      ctx.fillStyle = grad;
+      taper(ctx, ex, ey, hx, hy, 0, w * 1.15);
     }
     if (comet && d > L) {                            // Legend: ember trail (red, hue ~5°)
       for (let i = 0; i < 9; i++) {
@@ -592,36 +609,66 @@ export function mount(root, { storagePrefix = APP } = {}) {
       }
     }
     ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy);
-    ctx.strokeStyle = `rgba(255,24,32,${od ? 0.32 : 0.22})`; ctx.lineWidth = w * 2.6; ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,36,40,0.95)'; ctx.lineWidth = w * 1.2; ctx.stroke();
-    const cxs = tx + (hx - tx) * 0.3, cys = ty + (hy - ty) * 0.3;
-    ctx.beginPath(); ctx.moveTo(cxs, cys); ctx.lineTo(hx, hy);
-    ctx.strokeStyle = od ? 'rgb(255,250,250)' : 'rgb(255,236,236)'; ctx.lineWidth = Math.max(1.5, w * 0.42); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,24,32,${od ? 0.3 : 0.2})`; ctx.lineWidth = w * 2.7; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,30,36,0.98)';
+    taper(ctx, tx, ty, hx, hy, w * 0.5, w * 1.3);
+    // Dense near-white core, swelling to the nose.
+    const cxs = tx + (hx - tx) * 0.12, cys = ty + (hy - ty) * 0.12;
+    ctx.fillStyle = od ? 'rgb(255,252,252)' : 'rgb(255,240,240)';
+    taper(ctx, cxs, cys, hx, hy, Math.max(0.6, w * 0.12), Math.max(2, w * 0.68));
   }
   function drawImpact(ctx, imp, t) {               // Burst impacts land on each target
     drawImpactAt(ctx, imp, t, imp.x != null ? imp.x : cx, imp.y != null ? imp.y : cy);
   }
   function drawImpactAt(ctx, imp, t, cx, cy) {
-    const a = t - imp.t0;
-    const life = imp.nova ? IMPACT_MS + 80 : IMPACT_MS;
-    if (a < 0 || a >= life) return;
-    const p = clamp01(a / IMPACT_MS), k = Math.min(imp.combo, COMBO_CAP), sc = (1 + 0.09 * (k - 1)) * (imp.small ? 0.7 : 1);
+    const a0 = t - imp.t0, a = a0 - SPLIT_MS - (imp.dl || 0);
+    const span = IMPACT_MS - SPLIT_MS + 60, life = imp.nova ? span + 80 : span;
+    const k = Math.min(imp.combo, COMBO_CAP), sc = (1 + 0.09 * (k - 1)) * (imp.small ? 0.7 : 1);
     const od = k >= COMBO_CAP;
-    if (a < 150) {
-      const q = a / 150, R = 0.06 * S * sc * (0.6 + 0.6 * q);
+    if (a0 < 0 || a >= life) return;
+    if (reduced.matches) {                           // no blast: one soft glow that fades with the rock
+      const q = 1 - a0 / RM_FADE_MS;
+      if (q > 0) { ctx.globalAlpha = q; ctx.drawImage(puff.hot, cx - 0.06 * S, cy - 0.06 * S, 0.12 * S, 0.12 * S); ctx.globalAlpha = 1; }
+      return;
+    }
+    const pu = a0 - (imp.dl || 0);
+    if (pu >= 0 && pu < SPLIT_MS + 40) {             // 1. the white-hot puncture where the bolt goes in
+      const q = clamp01(pu / (SPLIT_MS + 40)), k1 = 1 - q * q, R = 0.026 * S * (imp.small ? 0.75 : 1) * (1.25 - 0.35 * q);
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
-      g.addColorStop(0, `rgba(255,255,255,${1 - q})`);
-      g.addColorStop(0.35, `rgba(255,120,90,${0.7 * (1 - q)})`);
+      g.addColorStop(0, `rgba(255,255,255,${k1})`); g.addColorStop(0.35, `rgba(255,236,190,${0.85 * k1})`); g.addColorStop(1, 'rgba(255,90,50,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      if (!imp.small) {                              // spatter thrown back along the bolt's way in
+        ctx.lineCap = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = `rgba(255,232,190,${k1})`;
+        ctx.beginPath();
+        for (let i = 0; i < 7; i++) {
+          const an = Math.PI / 2 - (imp.side || 0) * 0.78 + (hash(imp.id, i + 500) - 0.5) * 1.7, d0 = (0.018 + 0.075 * hash(imp.id, i + 520)) * S * easeOut(q) + 3;
+          ctx.moveTo(cx + Math.cos(an) * d0, cy + Math.sin(an) * d0); ctx.lineTo(cx + Math.cos(an) * (d0 + 7 * (1 - q)), cy + Math.sin(an) * (d0 + 7 * (1 - q)));
+        }
+        ctx.stroke();
+      }
+    }
+    if (a < 0) return;
+    const p = clamp01(a / span);
+    if (a < 130) {                                   // 2. the rock lets go
+      const q = a / 130, R = 0.075 * S * sc * (0.6 + 0.6 * q);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      g.addColorStop(0, `rgba(255,255,250,${(1 - q) ** 1.2})`);
+      g.addColorStop(0.3, `rgba(255,214,140,${0.75 * (1 - q)})`);
+      g.addColorStop(0.65, `rgba(255,96,60,${0.35 * (1 - q)})`);
       g.addColorStop(1, 'rgba(255,30,30,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
     }
     const e = easeOut(p);
     if (p < 1) {
-      ctx.beginPath(); ctx.arc(cx, cy, 0.02 * S + 0.11 * S * sc * e, 0, Math.PI * 2);
+      const Rw = 0.02 * S + 0.13 * S * sc * e;      // the shockwave: a soft pressure shell with a hard front
+      const shell = ctx.createRadialGradient(cx, cy, Rw * 0.62, cx, cy, Rw);
+      shell.addColorStop(0, 'rgba(255,120,70,0)'); shell.addColorStop(1, `rgba(255,150,90,${0.3 * (1 - p) ** 1.6})`);
+      ctx.fillStyle = shell; ctx.beginPath(); ctx.arc(cx, cy, Rw, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, Rw, 0, Math.PI * 2);
       ctx.lineWidth = Math.max(1.5, 6 * (1 - p)); ctx.strokeStyle = `rgba(255,${Math.round(80 + 120 * (1 - p))},60,${(1 - p) ** 1.2})`; ctx.stroke();
     }
     if (k >= 3) {
-      const p2 = clamp01((a - 60) / (IMPACT_MS - 60));
+      const p2 = clamp01((a - 50) / (span - 50));
       if (p2 > 0 && p2 < 1) {
         ctx.beginPath(); ctx.arc(cx, cy, 0.03 * S + 0.17 * S * sc * easeOut(p2), 0, Math.PI * 2);
         ctx.lineWidth = Math.max(1, 3 * (1 - p2)); ctx.strokeStyle = `rgba(255,220,210,${0.8 * (1 - p2)})`; ctx.stroke();
@@ -672,32 +719,122 @@ export function mount(root, { storagePrefix = APP } = {}) {
       ctx.stroke();
     }
   }
-  function drawDebris(ctx, db, t) {                 // AC-15b: 3–6 rock shards + dust, gone in ~0.8 s
-    const p = clamp01((t - db.t0) / DEBRIS_MS);
-    if (p >= 1) return;
-    const r = 0.04 * S, e = easeOut(p), fade = (1 - p) ** 1.1;
-    const n = 3 + Math.floor(hash(db.id, 1) * 4);
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    for (let i = 0; i < n; i++) {
-      const an = (i / n) * Math.PI * 2 + hash(db.id, i + 7) * 1.2, sp = 0.7 + 0.8 * hash(db.id, i + 17);
-      const x = db.x + Math.cos(an) * r * (0.25 + 2.4 * sp * e), y = db.y + Math.sin(an) * r * (0.25 + 2.4 * sp * e) + 0.02 * S * p * p;
-      const rot = an + (hash(db.id, i + 27) - 0.5) * 10 * p, sz = r * (0.28 + 0.2 * hash(db.id, i + 37)) * (1 - 0.3 * p);
-      const m = 3 + (i % 2);
-      ctx.beginPath();
-      for (let k = 0; k < m; k++) {
-        const ak = rot + (k / m) * Math.PI * 2, kk = 0.6 + 0.4 * hash(db.id * 13 + i, k);
-        const px = x + Math.cos(ak) * sz * kk, py = y + Math.sin(ak) * sz * kk;
-        if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
-      }
-      ctx.closePath();
-      ctx.lineWidth = 6; ctx.strokeStyle = rgba(ROCK, 0.15 * fade); ctx.stroke();
-      ctx.lineWidth = 2.4; ctx.strokeStyle = rgba(ROCK_RIM, 0.95 * fade); ctx.stroke();
+  // Soft round puffs, pre-rendered once.
+  const puff = {};
+  for (const [name, c0, c1] of [['hot', [255, 224, 150], [255, 130, 50]], ['dust', [214, 222, 120], [150, 110, 40]]]) {
+    const cv = doc.createElement('canvas'); cv.width = cv.height = 64;
+    const c = cv.getContext('2d'), g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, rgba(c0, 0.8)); g.addColorStop(0.4, rgba(c1, 0.32)); g.addColorStop(1, rgba(c1, 0));
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+    puff[name] = cv;
+  }
+  // AC-27: cracks race across the rock, then it splits into lit chunks.
+  // All of it is a pure function of the hit and the time since it.
+  const chunkCount = (db) => 5 + Math.floor(hash(db.id, 1) * 3);
+  const hitAge = (db, t) => Math.max(0, t - db.t0 - db.dl);
+  /** Where the broken rock's centre is `a` ms after the hit: it keeps some of its momentum. */
+  function hitCentre(db, a) {
+    const s = 0.35 * Math.min(a, SPLIT_MS), m = a > SPLIT_MS ? 90 * (1 - Math.exp(-(a - SPLIT_MS) / 300)) : 0;
+    return [db.x + db.vx * (s + m), db.y + db.vy * (s + m)];
+  }
+  function queueDebris(db, t) {                     // hand the visible solids to the renderer
+    const a = hitAge(db, t);
+    db.rock = null; db.parts = null;
+    if (reduced.matches || a < SPLIT_MS) {
+      if (reduced.matches && a >= RM_FADE_MS) return;
+      const spin = db.ang + db.spin * Math.min(a, SPLIT_MS) * 0.35;
+      db.rock = field.rock(db.kind, db.seed, spin, db.r);
+      return;
     }
-    for (let i = 0; i < 12; i++) {                   // dust
-      const an = hash(db.id, i + 60) * Math.PI * 2, sp = 0.5 + 1.2 * hash(db.id, i + 70);
-      const x = db.x + Math.cos(an) * r * 2.8 * sp * e, y = db.y + Math.sin(an) * r * 2.8 * sp * e;
-      ctx.fillStyle = rgba(ROCK, 0.7 * fade);
-      ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+    const b = a - SPLIT_MS, p = clamp01(b / (DEBRIS_MS - SPLIT_MS - db.dl));
+    if (p >= 1) return;
+    const n = chunkCount(db);
+    db.parts = [];
+    for (let i = 0; i < n; i++) {
+      const sz = (i === 0 ? 0.66 : i < 3 ? 0.5 : 0.36) * (0.9 + 0.25 * hash(db.id, i + 37));
+      const vz = (hash(db.id, i + 47) - 0.35) * 0.7;               // some come at you, some go away
+      const sp = db.ang + (hash(db.id, i + 27) - 0.5) * 2 + (hash(db.id, i + 57) < 0.5 ? -1 : 1) * (2.5 + 5 * hash(db.id, i + 67)) * (b / 500);
+      const r = db.r * sz * (1 + vz * easeOut(p));
+      const it = field.chunk((i + db.id) % CHUNK_KINDS, db.id * 31 + i, sp, r, 0.95 * clamp01(1 - b / 240));
+      const an = (i / n) * Math.PI * 2 + hash(db.id, i + 7) * 0.9;
+      const go = db.r * (0.42 + (i === 0 ? 1.2 : 2.1 + 2.6 * hash(db.id, i + 17)) * easeOut(p));
+      db.parts.push({ it, dx: Math.cos(an) * go, dy: Math.sin(an) * go, r });
+    }
+  }
+  /** Jagged cracks from the puncture out to the silhouette, with branches. */
+  function drawCracks(ctx, db, x, y, a) {
+    const g = clamp01((a - 8) / (SPLIT_MS - 24));
+    if (g <= 0) return;
+    const step = db.r * 0.2, paths = [];
+    const walk = (px, py, an, len, seed) => {
+      const pts = [[px, py]];
+      for (let i = 0; i < len; i++) {
+        an += (hash(seed, i) - 0.5) * 1.15;
+        px += Math.cos(an) * step; py += Math.sin(an) * step;
+        if (!field.covers(db.rock, px, py)) break;
+        pts.push([px, py]);
+        if (len > 4 && i > 0 && hash(seed, i + 20) < 0.42) walk(px, py, an + (hash(seed, i + 30) < 0.5 ? -0.9 : 0.9), 3, seed * 7 + i);
+      }
+      if (pts.length > 1) paths.push(pts);
+    };
+    const rays = 6;
+    for (let i = 0; i < rays; i++) walk(db.px, db.py, (i / rays) * Math.PI * 2 + hash(db.id, i + 610) * 0.8, Math.ceil(g * 11), db.id * 17 + i + 1);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const trace = () => { ctx.beginPath(); for (const pts of paths) pts.forEach(([u, v], i) => (i ? ctx.lineTo(x + u, y + v) : ctx.moveTo(x + u, y + v))); };
+    // First cut the rock dark beside each crack, so the light reads on the sunlit face too.
+    ctx.globalCompositeOperation = 'source-over';
+    trace(); ctx.lineWidth = 4.6; ctx.strokeStyle = 'rgba(30,14,0,0.8)'; ctx.stroke();
+    ctx.lineWidth = 3.2; ctx.strokeStyle = 'rgba(255,150,50,0.9)'; ctx.stroke();
+    ctx.lineWidth = 1.7; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.globalCompositeOperation = 'lighter';
+  }
+  function drawDebris(ctx, db, t) {
+    const a = hitAge(db, t), [x, y] = hitCentre(db, a);
+    if (reduced.matches) { field.draw(ctx, db.rock, x, y, 1 - a / RM_FADE_MS); return; }
+    if (a < SPLIT_MS) {
+      field.draw(ctx, db.rock, x, y, 1);
+      if (db.rock) drawCracks(ctx, db, x, y, a);
+      return;
+    }
+    if (!db.parts) return;
+    const b = a - SPLIT_MS, p = clamp01(b / (DEBRIS_MS - SPLIT_MS - db.dl));
+    drawDust(ctx, db, x, y, b, p);
+    // A rolling dust cloud, lit hot from inside, gone in ~0.4 s.
+    const cl = b / 420;
+    if (cl < 1) {
+      const k = (1 - cl) ** 1.5, ga = ctx.globalAlpha;
+      for (let i = 0; i < 6; i++) {
+        const an = (i / 6) * Math.PI * 2 + hash(db.id, i + 440), go = db.r * (0.35 + (1.1 + hash(db.id, i + 450)) * easeOut(cl)), R = db.r * (0.7 + 0.5 * hash(db.id, i + 460)) * (0.7 + 0.9 * easeOut(cl));
+        ctx.globalAlpha = 0.62 * k;
+        ctx.drawImage(cl < 0.3 ? puff.hot : puff.dust, x + Math.cos(an) * go - R, y + Math.sin(an) * go - R, R * 2, R * 2);
+      }
+      ctx.globalAlpha = ga;
+    }
+    // Hot grit streaming off the back of each chunk.
+    const hot = clamp01(1 - b / 320);
+    if (hot > 0) {
+      for (const c of db.parts) {
+        const g = ctx.createLinearGradient(x + c.dx, y + c.dy, x + c.dx * 0.25, y + c.dy * 0.25);
+        g.addColorStop(0, `rgba(255,214,130,${0.6 * hot})`); g.addColorStop(0.5, `rgba(255,130,50,${0.22 * hot})`); g.addColorStop(1, 'rgba(255,90,40,0)');
+        ctx.fillStyle = g; taper(ctx, x + c.dx * 0.25, y + c.dy * 0.25, x + c.dx, y + c.dy, 0, c.r * 1.3);
+      }
+    }
+    // Solid while they fly out, then gone quickly: nothing stays covered.
+    const al = p < 0.42 ? 1 : (1 - (p - 0.42) / 0.58) ** 1.4;
+    for (let i = db.parts.length - 1; i >= 0; i--) { const c = db.parts[i]; field.draw(ctx, c.it, x + c.dx, y + c.dy, al); }
+  }
+  /** Dust hangs where the rock was until the shock front reaches it, then is shoved out in a shell. */
+  function drawDust(ctx, db, x, y, b, p) {
+    const n = db.small ? 26 : 56, reach = 0.15 * S;
+    ctx.fillStyle = rgba(ROCK, 0.85 * (1 - p) ** 1.3);
+    for (let i = 0; i < n; i++) {
+      const an = hash(db.id, i + 200) * Math.PI * 2, d0 = db.r * (0.3 + 1.5 * hash(db.id, i + 260));
+      const tf = 440 * (1 - Math.cbrt(1 - Math.min(0.9, d0 / reach)));          // when the front gets here
+      const push = b > tf ? (0.055 + 0.075 * hash(db.id, i + 320)) * S * (1 - Math.exp(-(b - tf) / 170)) : 0;
+      const d = d0 + push, sz = 1.4 + 1.5 * hash(db.id, i + 380), co = Math.cos(an), si = Math.sin(an);
+      const tail = push ? 9 * Math.exp(-(b - tf) / 110) : 0;                    // stretched while it is moving fast
+      if (tail > 1.5) { ctx.save(); ctx.translate(x + co * d, y + si * d); ctx.rotate(an); ctx.fillRect(-tail, -sz / 2, tail + sz, sz); ctx.restore(); }
+      else ctx.fillRect(x + co * d - sz / 2, y + si * d - sz / 2, sz, sz);
     }
   }
   function drawFizzle(ctx, fz, t) {
@@ -739,15 +876,35 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   /** AC-22: the Burst's red-white shockwave from the crosshair, out past the edges. */
   function drawBlast(ctx, bl, t) {
+    if (reduced.matches) {                           // no shockwave: one still glow at the crosshair that fades out
+      const q = 1 - (t - bl.t0) / RM_FADE_MS, R = 0.16 * S;
+      if (q <= 0) return;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      g.addColorStop(0, `rgba(255,255,255,${0.7 * q})`); g.addColorStop(0.4, `rgba(255,70,60,${0.4 * q})`); g.addColorStop(1, 'rgba(255,30,30,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
     const p = clamp01((t - bl.t0) / BURST_MS);
     if (p >= 1) return;
     const Rmax = Math.hypot(W, H) * 0.62;
+    {                                                // the pressure shell behind the front: a soft band, not a fill
+      const R = 0.04 * S + Rmax * easeOut(p), g = ctx.createRadialGradient(cx, cy, R * 0.74, cx, cy, R);
+      g.addColorStop(0, 'rgba(255,60,50,0)'); g.addColorStop(1, `rgba(255,96,80,${0.2 * (1 - p) ** 1.6})`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    }
     for (const [lag, col, w] of [[0, [255, 250, 245], 9], [0.07, [255, 50, 44], 14], [0.16, [255, 120, 100], 5], [0.26, [255, 40, 40], 3]]) {
       const q = clamp01((p - lag) / (1 - lag));
       if (q <= 0 || q >= 1) continue;
       ctx.beginPath(); ctx.arc(cx, cy, 0.04 * S + Rmax * easeOut(q), 0, Math.PI * 2);
-      ctx.lineWidth = w * (1 - q) + 1.5; ctx.strokeStyle = rgba(col, (1 - q) ** 1.2); ctx.stroke();
-      if (lag === 0.07) { ctx.lineWidth = w * 2.4 * (1 - q) + 4; ctx.strokeStyle = rgba(col, 0.18 * (1 - q)); ctx.stroke(); }
+      if (lag === 0.07) {                            // the red front: hard outer edge, fire trailing inward
+        const R = 0.04 * S + Rmax * easeOut(q), th = Math.min(R * 0.4, (0.045 + 0.045 * easeOut(q)) * S), g = ctx.createRadialGradient(cx, cy, R - th, cx, cy, R + 3);
+        const k = (1 - q) ** 1.1;
+        g.addColorStop(0, 'rgba(255,30,30,0)'); g.addColorStop(0.6, `rgba(255,36,34,${0.22 * k})`); g.addColorStop(0.88, `rgba(255,60,50,${0.75 * k})`); g.addColorStop(0.96, `rgba(255,190,170,${k})`); g.addColorStop(1, 'rgba(255,80,70,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R + 3, 0, Math.PI * 2); ctx.arc(cx, cy, Math.max(0, R - th), 0, Math.PI * 2, true); ctx.fill();
+        continue;
+      }
+      ctx.lineWidth = w * 2.2 * (1 - q) + 5; ctx.strokeStyle = rgba(col, 0.2 * (1 - q)); ctx.stroke();
+      ctx.lineWidth = w * 0.7 * (1 - q) + 1.5; ctx.strokeStyle = rgba(col, (1 - q) ** 1.2); ctx.stroke();
     }
     if (p < 0.22) {                                  // one soft bloom at the centre (the only flash)
       const e = easeOut(p / 0.22), R = 0.06 * S + 0.22 * S * e;
@@ -765,28 +922,50 @@ export function mount(root, { storagePrefix = APP } = {}) {
       }
     }
   }
-  function drawDrones(ctx, t) {
-    const r = 0.04 * S;
+  /** Collect every solid in view, rasterize them together, remember where they go. */
+  let solids = [];
+  const kindsSeen = new Set();
+  function queueSolids(t) {
+    const r = 0.04 * S, put = (kind, shape, ang, x, y, a, scale = 1) => {
+      kindsSeen.add(kind);
+      solids.push({ it: field.rock(kind, shape, ang, rockRadius(shape, r) * scale), x, y, a });
+    };
+    solids = [];
+    field.begin(dpr);
     if (state === 'intro') {
       const pose = objectPose(introTime(t));
       if (pose) {
         const q = pose.settled ? 1 : (pose.scale - 0.35) / 0.65;
-        drawAsteroid(ctx, cx + pose.x * S, cy + pose.y * S, r * pose.scale, (1 - q) * 1.4, pose.alpha, 0);   // tumbles in, rests
+        put(0, 0, (1 - q) * 1.4, cx + pose.x * S, cy + pose.y * S, pose.alpha, pose.scale);   // tumbles in, rests
       }
-      return;
+    } else if (heldObject && state === 'ready') {
+      put(0, 0, 0, cx + heldObject.x * S, cy + heldObject.y * S, 1);   // still: no idle animation
+    } else if (inRun()) {
+      const rt = runNow(t), fade = state === 'ending' ? 1 - clamp01((t - endT0) / END_MS) : 1;
+      for (const d of drones) {
+        const p = dronePos(d, rt), x = cx + p.x * S, y = cy + p.y * S;
+        if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
+        put(d.kind, d.shape, droneAngle(d, rt), x, y, fade);
+      }
     }
-    if (heldObject && state === 'ready') {
-      drawAsteroid(ctx, cx + heldObject.x * S, cy + heldObject.y * S, r, 0, 1, 0);   // still: no idle animation
-      return;
+    for (const db of debris) queueDebris(db, t);
+    field.commit();
+  }
+  const droneAngle = (d, rt) => d.spin + d.spinDir * (rt - d.t0) * d.spinRate;
+  function drawDrones(ctx) { for (const s of solids) field.draw(ctx, s.it, s.x, s.y, s.a); }
+  /** AC-26: the starfield clock runs only with the run (still on ready, paused, results). */
+  function starTime(t) {
+    if (reduced.matches || !inRun()) return starBase;
+    const rt = runNow(t), out = state === 'ending' ? clamp01((t - endT0) / END_MS) : 0;
+    return starBase + rt - 600 * (1 - Math.exp(-rt / 600)) + END_MS * (out - (out * out) / 2);   // eases in and out
+  }
+  function drawStars(ctx, t) {
+    const fronts = [];                               // shock fronts nudge the stars they pass
+    if (!reduced.matches) {
+      for (const bl of blasts) { const p = clamp01((t - bl.t0) / BURST_MS); fronts.push([cx, cy, 0.04 * S + Math.hypot(W, H) * 0.62 * easeOut(p), 26 * (1 - p)]); }
+      for (const im of impacts) { const a = t - im.t0 - SPLIT_MS - (im.dl || 0); if (a > 0 && !im.small) { const p = clamp01(a / 500); fronts.push([im.x, im.y, 0.02 * S + 0.13 * S * easeOut(p), 9 * (1 - p)]); } }
     }
-    if (!inRun()) return;
-    const rt = runNow(t);
-    const fade = state === 'ending' ? 1 - clamp01((t - endT0) / END_MS) : 1;
-    for (const d of drones) {
-      const p = dronePos(d, rt);
-      const age = rt - d.t0;
-      drawAsteroid(ctx, cx + p.x * S, cy + p.y * S, r, d.spin + d.spinDir * age * d.spinRate, fade, d.shape);
-    }
+    drawField(ctx, W, H, S, starTime(t), fronts);
   }
   // AC-24: small hollow red chevron at the entry edge, pointing along the path.
   const ARROW_PTS = [[11, 0], [-3, -10], [-9, -10], [3, 0], [-9, 10], [-3, 10]];   // ~20 px long
@@ -825,12 +1004,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
       }
     }
     ctx.globalCompositeOperation = 'lighter';
-    drawDrones(ctx, t);
-    drawArrows(ctx, t);
+    queueSolids(t);
+    if (state !== 'intro') drawStars(ctx, t);
+    // Hits first, live rocks and arrows over them: an explosion never hides a target.
     for (const wv of waves) drawWave(ctx, wv, t);
     for (const bl of blasts) drawBlast(ctx, bl, t);
-    for (const im of impacts) drawImpact(ctx, im, t);
     for (const db of debris) drawDebris(ctx, db, t);
+    for (const im of impacts) drawImpact(ctx, im, t);
+    drawDrones(ctx);
+    drawArrows(ctx, t);
     for (const fz of fizzles) drawFizzle(ctx, fz, t);
     for (const b of bolts) drawBolt(ctx, b, t);
     for (const fl of floats) drawFloat(ctx, fl, t);
@@ -943,6 +1125,17 @@ export function mount(root, { storagePrefix = APP } = {}) {
     writeNum(K('score'), total);
     writeNum(K('xp'), xp);
   }
+  /** Start the AC-27 break-up of rock `d` as it is at run time rt. Looks only. */
+  function shatter(d, rt, t, { id, dl = 0, small = false, aim, impact }) {
+    const p = dronePos(d, rt), q = dronePos(d, rt + 10), r = rockRadius(d.shape, 0.04 * S);
+    // The puncture: the point of the rock nearest where the hit came from.
+    let px = (aim[0] - p.x) * S, py = (aim[1] - p.y) * S;
+    const l = Math.hypot(px, py), m = 0.55 * r;
+    if (l > m) { px *= m / l; py *= m / l; }
+    const x = cx + p.x * S, y = cy + p.y * S;
+    debris.push({ id, t0: t, dl, small, x, y, vx: ((q.x - p.x) * S) / 10, vy: ((q.y - p.y) * S) / 10, kind: d.kind, seed: d.shape, ang: droneAngle(d, rt), spin: d.spinDir * d.spinRate, r, px, py });
+    impacts.push({ ...impact, t0: t, dl, x: x + px, y: y + py });
+  }
   /** AC-15b: on arrival, the drone nearest the crosshair within the hit
    *  radius is destroyed. evalRt: run time at which to judge positions. */
   function resolveBolt(b, t, evalRt, show = true) {
@@ -963,8 +1156,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
       hits++;
       root.dataset.last = 'hit';
       if (show) {
-        impacts.push({ id: b.id, t0: t, combo, nova: lookRank >= 1 });
-        debris.push({ id: b.id, t0: t, x: cx + hit.p.x * S, y: cy + hit.p.y * S });
+        shatter(hit.d, evalRt, t, { id: b.id, aim: [0, 0], impact: { id: b.id, combo, nova: lookRank >= 1, side: b.side } });
         floats.push({ t0: t, text: `+${pts}` });
         gainUntil = t + GAIN_MS;
         playSfx('hit');
@@ -1011,19 +1203,25 @@ export function mount(root, { storagePrefix = APP } = {}) {
     renderCombo();
     if (inRun()) renderText(t);
     renderState(t);
+    const baked = field.bake(3);                      // a few ms per frame during the intro, then never again
+    const real = performance.now();
+    if (state === 'run' && lastFrame) { const g = real - lastFrame; gapMax = Math.max(gapMax, g); gapSum += g; gapN++; }
+    lastFrame = real;
     frames++;
     root.dataset.frames = String(frames);
     const busy = (state === 'intro' && introHold == null) || state === 'run' || state === 'ending' || !!skipFade
       || bolts.length > 0 || impacts.length > 0 || debris.length > 0 || fizzles.length > 0 || floats.length > 0 || waves.length > 0 || blasts.length > 0
-      || shown !== target || t < gainUntil || t - recoilT0 < RECOIL_MS || t - clickT0 < 160;
+      || shown !== target || t < gainUntil || t - recoilT0 < RECOIL_MS || t - clickT0 < 160 || (!baked && introHold == null);
     root.dataset.animating = String(!!busy);
-    if (busy) raf = requestAnimationFrame(frame);
+    if (busy && frozen == null) raf = requestAnimationFrame(frame);
   }
   function prune(t) {
     const drop = (arr, ms) => { for (let i = arr.length - 1; i >= 0; i--) if (t - arr[i].t0 >= ms) arr.splice(i, 1); };
-    drop(impacts, IMPACT_MS + 100); drop(debris, DEBRIS_MS); drop(fizzles, FIZZLE_MS); drop(floats, FLOAT_MS); drop(waves, WAVE_MS); drop(blasts, BURST_MS);
+    drop(impacts, IMPACT_MS + 220); drop(debris, DEBRIS_MS); drop(fizzles, FIZZLE_MS); drop(floats, FLOAT_MS); drop(waves, WAVE_MS); drop(blasts, BURST_MS);
   }
   function wake() {
+    if (frozen != null) return;
+    if (!raf && !doc.hidden) { lastFrame = 0; }
     if (!raf && !doc.hidden) raf = requestAnimationFrame(frame);
     root.dataset.animating = 'true';
   }
@@ -1251,8 +1449,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
       drones.splice(drones.indexOf(d), 1);
       bankPoints(pts);
       const x = cx + p.x * S, y = cy + p.y * S;
-      impacts.push({ id: 1000 + bursts * 7 + d.id, t0: t, combo: Math.max(1, combo), x, y, small: true });
-      debris.push({ id: d.id + 500, t0: t, x, y, seed: d.id });
+      // The one shockwave takes them all; farther rocks let go a few frames later.
+      const dl = reduced.matches ? 0 : Math.min(60, (90 * Math.hypot(p.x, p.y)) / 0.6);
+      shatter(d, rt, t, { id: d.id + 500, dl, small: true, aim: [0, 0], impact: { id: 1000 + bursts * 7 + d.id, combo: Math.max(1, combo), small: true } });
       floats.push({ t0: t, text: `+${pts}`, x, y });
     }
     for (const b of bolts) b.robbed = true;          // AC-22b
@@ -1288,6 +1487,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   function clearResultsTimers() { resultsTimers.forEach(clearTimeout); resultsTimers = []; }
   function showResults(t) {
+    if (!reduced.matches) starBase = starTime(t);    // hold the stars exactly where they are
     state = 'results';
     resultsT0 = t;
     const first = best == null;
@@ -1423,7 +1623,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   wake();
 
   // ------------------------------------------------------------ test hooks
-  // Inert unless called (AC-9). See BUILD_NOTES "Test hooks".
+  // Inert unless called (AC-9). freeze / step / unfreeze: AC-28(g). See BUILD_NOTES "Test hooks".
   const api = {
     state() {
       const t = now(), rt = runNow(t);
@@ -1437,6 +1637,24 @@ export function mount(root, { storagePrefix = APP } = {}) {
         audio: root.dataset.audio, audioMode: root.dataset.audioMode || 'none', introGain: introGainNow(),
       };
     },
+    /** AC-28(g): hold the app clock (rocks, stars, hits, bolts all stop where they are). */
+    freeze() { if (frozen == null) { frozen = performance.now() - clockOff; if (raf) cancelAnimationFrame(raf); raf = 0; } redraw(); return Math.round(frozen); },
+    /** Advance the held clock by ms in 1/60 s frames, exactly repeatable. */
+    step(ms = 1000 / 60) {
+      if (frozen == null) api.freeze();
+      const n = Math.max(1, Math.round((ms * 60) / 1000)), dt = ms / n;
+      for (let i = 0; i < n; i++) { frozen += dt; frame(); }
+      redraw();
+      return api.state();
+    },
+    /** Let the clock run on from where it was held, without a jump. */
+    unfreeze() { if (frozen == null) return false; clockOff = performance.now() - frozen; frozen = null; wake(); return true; },
+    /** What the r8 renderer is doing: rock kinds seen, raster cost (ms), run frame gaps (ms). */
+    look() {
+      return { kinds: [...kindsSeen].sort(), ...field.info(), reduced: reduced.matches, starMs: Math.round(starTime(now())), frameMs: gapN ? +(gapSum / gapN).toFixed(2) : null, frameMaxMs: +gapMax.toFixed(1), frames: gapN,
+        rocks: solids.map((s) => ({ x: +s.x.toFixed(1), y: +s.y.toFixed(1), alpha: s.a })), breaking: debris.length };
+    },
+    clearLook() { kindsSeen.clear(); gapMax = gapSum = gapN = 0; return true; },
     seed(n) { seedOverride = n >>> 0; rng = mulberry32(seedOverride); return seedOverride; },
     autoSpawn(on) { autoSpawn = !!on; return autoSpawn; },
     /** Spawn a drone on a straight line through the centre: `angle` (deg,
