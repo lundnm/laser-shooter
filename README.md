@@ -1,6 +1,6 @@
 # Laser Shooter: Holo-Scope Strike Runs
 
-A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens on a 10-second first-person intro: you walk the gantry at night, climb into the ship, launch into orbit, and your visor's targeting system comes on. From there the holographic sniper scope sits in front of whatever you're looking at, and glowing drones drift through it. Lead your shots, chain hits, don't overheat, and beat your best in 60-second runs.
+A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens on a 10-second first-person intro: you walk the gantry at night, climb into the ship, launch into orbit, and your visor's targeting system comes on. From there the holographic sniper scope sits in front of whatever you're looking at, and glowing asteroids tumble through it. Lead your shots, chain hits, don't overheat, and beat your best in 60-second runs.
 
 **Launch URL:** https://lundnm.github.io/laser-shooter/
 
@@ -9,17 +9,18 @@ A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens o
 | Input | What it does |
 |---|---|
 | Pinch / select | Skip the intro · start a run · fire one bolt · resume |
-| Swipe | Nothing (so you can't misfire) |
+| Swipe (during a run) | Fire a **Burst** if you have one: clears every asteroid on screen |
 | Back | Leave the app |
 
-- **Lead the target:** bolts take about half a second to reach the crosshair, so pinch a beat before a drone crosses it. A hit scores **10 × combo**; a miss scores nothing and resets the combo.
+- **Lead the target:** bolts take about half a second to reach the crosshair, so pinch a beat before an asteroid crosses it. A hit scores **10 × combo**; a miss scores nothing and resets the combo.
 - **Combos** build with consecutive hits up to **x10** (OVERDRIVE).
+- **Burst:** every 10 hits in a row earns a Burst charge (up to 3, shown as diamonds right of the scope). Swipe to fire one: every asteroid on screen shatters and scores. Works even while venting; charges reset each run.
 - **Heat:** the 10-segment ring is your barrel heat. A steady rhythm stays cool; mash and it hits the red, shows **VENT** and locks for 2 s.
 - **Runs** last 60 s (the thin outer ring drains). At the end you see your score, **NEW BEST** or how far off you were, and the XP you earned.
 - **Ranks:** XP from every point fills a bar: Cadet → Pilot (Nova impacts) → Ace (Gold scope) → Legend (Comet bolts). Unlocks apply automatically. Nothing to buy.
 - **Lifetime total** still grows with every point, with no reset.
 
-> The glasses don't let web apps use the camera, so the drones are projected; they don't know about your room.
+> The glasses don't let web apps use the camera, so the asteroids are projected; they don't know about your room.
 
 ## Battery, sound and offline
 

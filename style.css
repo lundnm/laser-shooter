@@ -183,6 +183,40 @@ body { overflow: hidden; color: #e6faff; }
 .ls.is-new-best .ls-line1 { color: #fff; letter-spacing: 0.16em; text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 60, 50, 0.95), 0 0 2px #fff; }
 .ls.is-rankup .ls-line3 { color: #ffe2a8; text-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 170, 60, 0.8); }
 
+/* Burst charges (r7, AC-21): three pips stacked right of the scope, outside
+   the button box and clear of the rings and the top numeral. Red-white (the
+   laser's power), never the targets' colour. Shown only in a run (and paused). */
+.ls-pips {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(50% - var(--u) * 6.2);
+  inset-inline-start: calc(50% + var(--u) * 31);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 1.6);
+  pointer-events: none;
+}
+.ls.is-run .ls-pips { display: flex; }
+.ls-pip {
+  inline-size: max(16px, calc(var(--u) * 2.7));
+  block-size: max(16px, calc(var(--u) * 2.7));
+  transform: rotate(45deg);
+  border: 2px solid rgba(255, 140, 125, 0.45);
+  border-radius: 2px;
+}
+.ls-pip.is-on {
+  border-color: #fff;
+  background: rgba(255, 60, 52, 0.85);
+  box-shadow: 0 0 calc(var(--u) * 1.4) rgba(255, 60, 50, 0.9), inset 0 0 4px rgba(255, 230, 220, 0.9);
+}
+.ls-pip.is-new { animation: ls-pip-new 1000ms ease-out both; }
+@keyframes ls-pip-new {
+  0% { transform: rotate(45deg) scale(1.9); box-shadow: 0 0 calc(var(--u) * 3) rgba(255, 240, 230, 1); }
+  100% { transform: rotate(45deg) scale(1); }
+}
+.ls.is-charge-new .ls-line3 { color: #fff; letter-spacing: 0.3em; text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 60, 50, 0.95), 0 0 2px #fff; }
+
 /* Results (r6.3): the run score is the top numeral; the three lines under
    the scope are compact so they keep clear of the status line at 520. */
 .ls.is-results .ls-line, .ls.is-results .ls-line1 { font-size: max(22px, calc(var(--u) * 3.7)); line-height: 1.12; min-block-size: 1.12em; }
@@ -240,4 +274,5 @@ body { overflow: hidden; color: #e6faff; }
 
 @media (prefers-reduced-motion: reduce) {
   .ls-max { animation: none; }
+  .ls-pip.is-new { animation: none; }
 }

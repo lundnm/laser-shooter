@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preload" href="holo-font.woff2?v=6" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="status-line.css?v=1">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <!-- One screen. The scope is the only control: select (pinch) skips the
@@ -29,6 +29,7 @@
     <button type="button" id="ls-fire" class="ls-fire" aria-label="Fire laser">
       <canvas id="ls-sight" class="ls-sight" aria-hidden="true"></canvas>
     </button>
+    <div id="ls-pips" class="ls-pips" aria-hidden="true"><span class="ls-pip"></span><span class="ls-pip"></span><span class="ls-pip"></span></div>
     <div id="ls-info" class="ls-info ls-text" aria-live="polite">
       <p id="ls-line1" class="ls-line ls-line1"></p>
       <p id="ls-line2" class="ls-line ls-line2"></p>
@@ -36,6 +37,6 @@
     </div>
   </main>
   <script src="status-line.js?v=1" data-key="laser-shooter" defer></script>
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </body>
 </html>

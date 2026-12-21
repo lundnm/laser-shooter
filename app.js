@@ -21,7 +21,7 @@
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=9';
+import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=10';
 
 const APP = 'laser-shooter';
 export const COMBO_CAP = 10;
@@ -40,9 +40,15 @@ const RESULTS_LOCK_MS = 1000;     // AC-16d: pinches ignored for 1 s
 const RANKUP_MS = 2600;           // AC-18d: rank-up banner ~2–3 s
 const SKIP_FADE_MS = 300;         // AC-19: skip dissolve ≤ 0.3 s
 const HIT_R = 44 / 600;           // D12: hit radius as a fraction of S
-const DEBRIS_MS = 650;
+const DEBRIS_MS = 800;
 const FLOAT_MS = 750;
 const FIZZLE_MS = 260;
+const BURST_CAP = 3;              // AC-21c / D30
+const BURST_EVERY = 10;           // a charge at every 10 in a row (D29)
+const BURST_MS = 950;             // Burst shockwave gone within ~1 s
+const BURST_GUARD_MS = 800;       // AC-22e: re-swipe guard
+const BURST_LABEL_MS = 1000;      // "BURST" label after earning a charge
+const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 export const RANKS = [
   { name: 'CADET', xp: 0, unlock: '' },
@@ -64,7 +70,6 @@ const ICE_GLOW = 'rgba(80,200,255,0.22)';
 const GOLD = 'rgb(255,208,120)';
 const GOLD_GLOW = 'rgba(255,170,60,0.25)';
 const RED = 'rgb(255,38,44)';
-const LIME = [170, 255, 90];
 const SEG_COL = (i) => (i < 4 ? [110, 225, 255] : i < 7 ? [255, 176, 60] : [255, 72, 40]);
 
 // ------------------------------------------------------------------ helpers
@@ -190,30 +195,45 @@ function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }, gold = fa
   }
 }
 
-/** A drone: a lime vector craft (core ring, four swept arms, wing tips).
- *  (x, y) in px, r = radius in px, rot = rotation, a = alpha, blink 0..1. */
-function drawDroneShape(ctx, x, y, r, rot, a, blink = 1) {
+/** A target asteroid (r7.1, Quote 12): an irregular rocky outline (7–12
+ *  uneven vertices) with 2–3 crater marks, in the lime-gold glow family
+ *  (hue ≈ 78°: never red, never the scope's ice-white). `shape` picks the
+ *  outline; (x, y) px, r = radius px, rot = tumble angle, a = alpha. */
+const ROCK = [215, 255, 120];
+const ROCK_RIM = [232, 255, 165];
+function rockShape(shape) {
+  const n = 7 + Math.floor(hash(shape, 101) * 6);
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const an = (i / n) * Math.PI * 2 + (hash(shape, 200 + i) - 0.5) * (Math.PI / n) * 0.9;
+    pts.push([an, 0.6 + 0.4 * hash(shape, 300 + i) ** 0.8]);
+  }
+  const craters = [];
+  const nc = 2 + (hash(shape, 102) < 0.5 ? 1 : 0);
+  for (let i = 0; i < nc; i++) {
+    const an = hash(shape, 400 + i) * Math.PI * 2, d = 0.15 + 0.3 * hash(shape, 410 + i);
+    craters.push([Math.cos(an) * d, Math.sin(an) * d, 0.12 + 0.1 * hash(shape, 420 + i), hash(shape, 430 + i) * Math.PI * 2]);
+  }
+  return { pts, craters, size: 0.95 + 0.17 * hash(shape, 103) };
+}
+const ROCKS = new Map();
+const rockOf = (shape) => { let r = ROCKS.get(shape); if (!r) { r = rockShape(shape); if (ROCKS.size > 64) ROCKS.clear(); ROCKS.set(shape, r); } return r; };
+function drawAsteroid(ctx, x, y, r, rot, a, shape = 0) {
   if (a <= 0) return;
+  const rk = rockOf(shape), R = r * rk.size;
   ctx.save();
   ctx.translate(x, y); ctx.rotate(rot);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  // Arms with swept wing tips.
   ctx.beginPath();
-  for (let i = 0; i < 4; i++) {
-    const an = Math.PI / 4 + (i * Math.PI) / 2, ca = Math.cos(an), sa = Math.sin(an);
-    const bx = ca * r * 0.42, by = sa * r * 0.42, tx = ca * r, ty = sa * r;
-    const sw = 0.42;                                   // sweep of the tip
-    ctx.moveTo(bx, by); ctx.lineTo(tx, ty);
-    ctx.lineTo(Math.cos(an + sw) * r * 0.68, Math.sin(an + sw) * r * 0.68);
+  rk.pts.forEach(([an, k], i) => { const px = Math.cos(an) * R * k, py = Math.sin(an) * R * k; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+  ctx.closePath();
+  ctx.fillStyle = rgba(ROCK, 0.06 * a); ctx.fill();                     // the faintest interior tint
+  ctx.lineWidth = 8; ctx.strokeStyle = rgba(ROCK, 0.18 * a); ctx.stroke();
+  ctx.lineWidth = 2.8; ctx.strokeStyle = rgba(ROCK_RIM, 0.95 * a); ctx.stroke();
+  for (const [cxr, cyr, cr, ca] of rk.craters) {                       // craters: open arcs
+    ctx.beginPath(); ctx.arc(cxr * R, cyr * R, cr * R, ca, ca + Math.PI * 1.45);
+    ctx.lineWidth = 2; ctx.strokeStyle = rgba(ROCK, 0.75 * a); ctx.stroke();
   }
-  ctx.lineWidth = 7; ctx.strokeStyle = rgba(LIME, 0.2 * a); ctx.stroke();
-  ctx.lineWidth = 2.6; ctx.strokeStyle = rgba(LIME, 0.95 * a); ctx.stroke();
-  // Core ring and eye.
-  ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
-  ctx.lineWidth = 7; ctx.strokeStyle = rgba(LIME, 0.2 * a); ctx.stroke();
-  ctx.lineWidth = 2.6; ctx.strokeStyle = rgba(LIME, 0.95 * a); ctx.stroke();
-  ctx.beginPath(); ctx.arc(0, 0, r * 0.13, 0, Math.PI * 2);
-  ctx.fillStyle = rgba([230, 255, 200], (0.55 + 0.45 * blink) * a); ctx.fill();
   ctx.restore();
 }
 
@@ -225,6 +245,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   const scoreEl = $('#ls-score'), comboEl = $('#ls-combo'), comboN = $('#ls-combo-n');
   const rankName = $('#ls-rank-name'), xpFill = $('#ls-xp-fill');
   const line1 = $('#ls-line1'), line2 = $('#ls-line2'), line3 = $('#ls-line3');
+  const pips = [...root.querySelectorAll('.ls-pip')];
   const fctx = fx.getContext('2d'), sctx = sight.getContext('2d');
   const now = () => performance.now();
   const K = (k) => `${storagePrefix}:${k}`;
@@ -249,6 +270,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let heldObject = null;                             // the intro's object, held on ready
   let runScore = 0, shown = total, gainUntil = 0, lastTick = 0;
   let combo = 0;
+  let streak = 0, charges = 0, bursts = 0, burstGuardUntil = 0, chargeT0 = -Infinity;
   let heat = 0, heatT = 0, ventT0 = null, ventFlashT0 = -Infinity;
   let runAcc = 0, resumeAt = 0;
   let rng = mulberry32(1), autoSpawn = true, nextSpawn = 0, droneId = 0;
@@ -257,7 +279,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   let resultsTimers = [];
   let recoilT0 = -Infinity, clickT0 = -Infinity;
   let shots = 0, runShots = 0, hits = 0, misses = 0, overheats = 0;
-  const drones = [], bolts = [], impacts = [], debris = [], fizzles = [], floats = [], waves = [];
+  const drones = [], bolts = [], impacts = [], debris = [], fizzles = [], floats = [], waves = [], blasts = [];
   let raf = 0, frames = 0;
 
   // ---------------------------------------------------------------- layout
@@ -325,7 +347,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
       dur = o.crossMs != null ? o.crossMs : L / speedAt(rt);
     }
     const t0 = o.centerIn != null ? rt + o.centerIn - dur / 2 : rt;
-    return { id: ++droneId, t0, dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1 };
+    const id = ++droneId;
+    // Tumble 10–40°/s (visual only). The held object keeps shape 0 so the
+    // first run's first asteroid is the same rock the intro showed.
+    return { id, t0, dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1, spinRate: (10 + 30 * rng()) * Math.PI / 180 / 1000, shape: o.from ? 0 : 1 + Math.floor(rng() * 1e6) };
   }
   function dronePos(d, rt) {
     const u = (rt - d.t0) / d.dur, s = d.L * u, c = d.curve * Math.sin(Math.PI * 2 * u);
@@ -503,11 +528,14 @@ export function mount(root, { storagePrefix = APP } = {}) {
     ctx.beginPath(); ctx.moveTo(cxs, cys); ctx.lineTo(hx, hy);
     ctx.strokeStyle = od ? 'rgb(255,250,250)' : 'rgb(255,236,236)'; ctx.lineWidth = Math.max(1.5, w * 0.42); ctx.stroke();
   }
-  function drawImpact(ctx, imp, t) {
+  function drawImpact(ctx, imp, t) {               // Burst impacts land on each target
+    drawImpactAt(ctx, imp, t, imp.x != null ? imp.x : cx, imp.y != null ? imp.y : cy);
+  }
+  function drawImpactAt(ctx, imp, t, cx, cy) {
     const a = t - imp.t0;
     const life = imp.nova ? IMPACT_MS + 80 : IMPACT_MS;
     if (a < 0 || a >= life) return;
-    const p = clamp01(a / IMPACT_MS), k = Math.min(imp.combo, COMBO_CAP), sc = 1 + 0.09 * (k - 1);
+    const p = clamp01(a / IMPACT_MS), k = Math.min(imp.combo, COMBO_CAP), sc = (1 + 0.09 * (k - 1)) * (imp.small ? 0.7 : 1);
     const od = k >= COMBO_CAP;
     if (a < 150) {
       const q = a / 150, R = 0.06 * S * sc * (0.6 + 0.6 * q);
@@ -574,19 +602,32 @@ export function mount(root, { storagePrefix = APP } = {}) {
       ctx.stroke();
     }
   }
-  function drawDebris(ctx, db, t) {
+  function drawDebris(ctx, db, t) {                 // AC-15b: 3–6 rock shards + dust, gone in ~0.8 s
     const p = clamp01((t - db.t0) / DEBRIS_MS);
     if (p >= 1) return;
-    const r = 0.036 * S, e = easeOut(p);
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 7; i++) {
-      const an = hash(db.id, i + 7) * Math.PI * 2, sp = 0.6 + 0.8 * hash(db.id, i + 17);
-      const x = db.x + Math.cos(an) * r * (0.3 + 2.6 * sp * e), y = db.y + Math.sin(an) * r * (0.3 + 2.6 * sp * e) + 0.02 * S * p * p;
-      const rot = an + (hash(db.id, i + 27) - 0.5) * 12 * p, len = r * (0.35 + 0.3 * hash(db.id, i + 37));
+    const r = 0.04 * S, e = easeOut(p), fade = (1 - p) ** 1.1;
+    const n = 3 + Math.floor(hash(db.id, 1) * 4);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const an = (i / n) * Math.PI * 2 + hash(db.id, i + 7) * 1.2, sp = 0.7 + 0.8 * hash(db.id, i + 17);
+      const x = db.x + Math.cos(an) * r * (0.25 + 2.4 * sp * e), y = db.y + Math.sin(an) * r * (0.25 + 2.4 * sp * e) + 0.02 * S * p * p;
+      const rot = an + (hash(db.id, i + 27) - 0.5) * 10 * p, sz = r * (0.28 + 0.2 * hash(db.id, i + 37)) * (1 - 0.3 * p);
+      const m = 3 + (i % 2);
       ctx.beginPath();
-      ctx.moveTo(x - Math.cos(rot) * len / 2, y - Math.sin(rot) * len / 2);
-      ctx.lineTo(x + Math.cos(rot) * len / 2, y + Math.sin(rot) * len / 2);
-      ctx.lineWidth = 2.5; ctx.strokeStyle = rgba(LIME, (1 - p) ** 1.1); ctx.stroke();
+      for (let k = 0; k < m; k++) {
+        const ak = rot + (k / m) * Math.PI * 2, kk = 0.6 + 0.4 * hash(db.id * 13 + i, k);
+        const px = x + Math.cos(ak) * sz * kk, py = y + Math.sin(ak) * sz * kk;
+        if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      ctx.lineWidth = 6; ctx.strokeStyle = rgba(ROCK, 0.15 * fade); ctx.stroke();
+      ctx.lineWidth = 2.4; ctx.strokeStyle = rgba(ROCK_RIM, 0.95 * fade); ctx.stroke();
+    }
+    for (let i = 0; i < 12; i++) {                   // dust
+      const an = hash(db.id, i + 60) * Math.PI * 2, sp = 0.5 + 1.2 * hash(db.id, i + 70);
+      const x = db.x + Math.cos(an) * r * 2.8 * sp * e, y = db.y + Math.sin(an) * r * 2.8 * sp * e;
+      ctx.fillStyle = rgba(ROCK, 0.7 * fade);
+      ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
     }
   }
   function drawFizzle(ctx, fz, t) {
@@ -601,8 +642,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const size = Math.max(24, Math.round(0.05 * S));
     ctx.font = `700 ${size}px 'LS Holo', ui-monospace, monospace`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const y = cy - 0.085 * S - 0.07 * S * easeOut(p);
-    const x = cx + 0.12 * S;
+    const y = (fl.y != null ? fl.y - 0.04 * S : cy - 0.085 * S) - 0.07 * S * easeOut(p);
+    const x = fl.x != null ? fl.x : cx + 0.12 * S;
     const a = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
     ctx.fillStyle = `rgba(255,190,90,${0.35 * a})`;
     ctx.fillText(fl.text, x, y + 1);
@@ -626,18 +667,46 @@ export function mount(root, { storagePrefix = APP } = {}) {
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 0.3 * S * e + 1, 0, Math.PI * 2); ctx.fill();
     }
   }
+  /** AC-22: the Burst's red-white shockwave from the crosshair, out past the edges. */
+  function drawBlast(ctx, bl, t) {
+    const p = clamp01((t - bl.t0) / BURST_MS);
+    if (p >= 1) return;
+    const Rmax = Math.hypot(W, H) * 0.62;
+    for (const [lag, col, w] of [[0, [255, 250, 245], 9], [0.07, [255, 50, 44], 14], [0.16, [255, 120, 100], 5], [0.26, [255, 40, 40], 3]]) {
+      const q = clamp01((p - lag) / (1 - lag));
+      if (q <= 0 || q >= 1) continue;
+      ctx.beginPath(); ctx.arc(cx, cy, 0.04 * S + Rmax * easeOut(q), 0, Math.PI * 2);
+      ctx.lineWidth = w * (1 - q) + 1.5; ctx.strokeStyle = rgba(col, (1 - q) ** 1.2); ctx.stroke();
+      if (lag === 0.07) { ctx.lineWidth = w * 2.4 * (1 - q) + 4; ctx.strokeStyle = rgba(col, 0.18 * (1 - q)); ctx.stroke(); }
+    }
+    if (p < 0.22) {                                  // one soft bloom at the centre (the only flash)
+      const e = easeOut(p / 0.22), R = 0.06 * S + 0.22 * S * e;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      g.addColorStop(0, `rgba(255,255,255,${0.75 * (1 - p / 0.22)})`); g.addColorStop(0.4, `rgba(255,70,60,${0.4 * (1 - p / 0.22)})`); g.addColorStop(1, 'rgba(255,30,30,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    }
+    if (p < 0.6) {                                   // radial streaks racing out with the front
+      const q = p / 0.6, r1 = 0.08 * S + Rmax * easeOut(q), r0 = r1 * 0.72;
+      ctx.lineCap = 'round'; ctx.lineWidth = 3;
+      for (let i = 0; i < 18; i++) {
+        const an = (i / 18) * Math.PI * 2 + bl.id * 0.31;
+        ctx.strokeStyle = `rgba(255,${i % 2 ? 230 : 80},${i % 2 ? 220 : 70},${0.8 * (1 - q)})`;
+        ctx.beginPath(); ctx.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0); ctx.lineTo(cx + Math.cos(an) * r1, cy + Math.sin(an) * r1); ctx.stroke();
+      }
+    }
+  }
   function drawDrones(ctx, t) {
-    const r = 0.036 * S;
+    const r = 0.04 * S;
     if (state === 'intro') {
       const pose = objectPose(introTime(t));
       if (pose) {
         const q = pose.settled ? 1 : (pose.scale - 0.35) / 0.65;
-        drawDroneShape(ctx, cx + pose.x * S, cy + pose.y * S, r * pose.scale, (1 - q) * 1.4, pose.alpha, 1);
+        drawAsteroid(ctx, cx + pose.x * S, cy + pose.y * S, r * pose.scale, (1 - q) * 1.4, pose.alpha, 0);   // tumbles in, rests
       }
       return;
     }
     if (heldObject && state === 'ready') {
-      drawDroneShape(ctx, cx + heldObject.x * S, cy + heldObject.y * S, r, 0, 1, 1);   // still: no idle animation
+      drawAsteroid(ctx, cx + heldObject.x * S, cy + heldObject.y * S, r, 0, 1, 0);   // still: no idle animation
       return;
     }
     if (!inRun()) return;
@@ -646,7 +715,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     for (const d of drones) {
       const p = dronePos(d, rt);
       const age = rt - d.t0;
-      drawDroneShape(ctx, cx + p.x * S, cy + p.y * S, r, d.spin + d.spinDir * age * 0.0012, fade, 0.5 + 0.5 * Math.cos(age / 260));
+      drawAsteroid(ctx, cx + p.x * S, cy + p.y * S, r, d.spin + d.spinDir * age * d.spinRate, fade, d.shape);
     }
   }
   function drawFx(t) {
@@ -667,6 +736,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     ctx.globalCompositeOperation = 'lighter';
     drawDrones(ctx, t);
     for (const wv of waves) drawWave(ctx, wv, t);
+    for (const bl of blasts) drawBlast(ctx, bl, t);
     for (const im of impacts) drawImpact(ctx, im, t);
     for (const db of debris) drawDebris(ctx, db, t);
     for (const fz of fizzles) drawFizzle(ctx, fz, t);
@@ -699,7 +769,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
       const left = Math.ceil((RUN_MS - rt) / 1000);
       setText(line1, state === 'run' && left <= 10 && left > 0 ? String(left) : '');
       setText(line2, state === 'run' && venting(rt) ? 'VENT' : '');
-      setText(line3, '');
+      setText(line3, state === 'run' && t - chargeT0 < BURST_LABEL_MS ? 'BURST' : '');
     } else if (state === 'paused') {
       setText(line1, '');
       setText(line2, 'PAUSED · PINCH TO RESUME');
@@ -717,6 +787,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
     root.classList.toggle('is-rankup', state === 'results' && t < rankUpUntil);
     root.classList.toggle('is-vent', state === 'run' && venting(runNow(t)));
     root.classList.toggle('is-last10', state === 'run' && RUN_MS - runNow(t) <= 10000);
+    root.classList.toggle('is-charge-new', state === 'run' && t - chargeT0 < BURST_LABEL_MS);
+    renderPips(t);
+  }
+  function renderPips(t) {
+    const fresh = t - chargeT0 < BURST_LABEL_MS;
+    pips.forEach((el, i) => {
+      el.classList.toggle('is-on', inRun() && i < charges);
+      el.classList.toggle('is-new', inRun() && fresh && i === charges - 1);
+    });
   }
   function renderScore(t) {
     const text = formatScore(shown);
@@ -750,6 +829,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
     ds.hits = String(hits);
     ds.misses = String(misses);
     ds.overheats = String(overheats);
+    ds.streak = String(streak);
+    ds.charges = String(charges);
+    ds.bursts = String(bursts);
     ds.xp = String(xp);
     ds.rank = RANKS[rankOf(xp)].name;
     ds.look = RANKS[lookRank].name;
@@ -782,6 +864,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (hit) {
       drones.splice(drones.indexOf(hit.d), 1);
       combo = Math.min(COMBO_CAP, combo + 1);
+      streak++;
+      if (streak % BURST_EVERY === 0 && charges < BURST_CAP) { charges++; chargeT0 = t; }   // AC-21b
       const pts = 10 * combo;
       bankPoints(pts);
       hits++;
@@ -792,8 +876,11 @@ export function mount(root, { storagePrefix = APP } = {}) {
         floats.push({ t0: t, text: `+${pts}` });
         gainUntil = t + GAIN_MS;
       }
+    } else if (b.robbed) {                            // AC-22b: the Burst took its target: fizzle, not a miss
+      root.dataset.last = 'robbed';
+      if (show) fizzles.push({ t0: t });
     } else {
-      combo = 0;
+      combo = 0; streak = 0;
       misses++;
       root.dataset.last = 'miss';
       if (show) fizzles.push({ t0: t });
@@ -833,14 +920,14 @@ export function mount(root, { storagePrefix = APP } = {}) {
     frames++;
     root.dataset.frames = String(frames);
     const busy = (state === 'intro' && introHold == null) || state === 'run' || state === 'ending' || !!skipFade
-      || bolts.length > 0 || impacts.length > 0 || debris.length > 0 || fizzles.length > 0 || floats.length > 0 || waves.length > 0
+      || bolts.length > 0 || impacts.length > 0 || debris.length > 0 || fizzles.length > 0 || floats.length > 0 || waves.length > 0 || blasts.length > 0
       || shown !== target || t < gainUntil || t - recoilT0 < RECOIL_MS || t - clickT0 < 160;
     root.dataset.animating = String(!!busy);
     if (busy) raf = requestAnimationFrame(frame);
   }
   function prune(t) {
     const drop = (arr, ms) => { for (let i = arr.length - 1; i >= 0; i--) if (t - arr[i].t0 >= ms) arr.splice(i, 1); };
-    drop(impacts, IMPACT_MS + 100); drop(debris, DEBRIS_MS); drop(fizzles, FIZZLE_MS); drop(floats, FLOAT_MS); drop(waves, WAVE_MS);
+    drop(impacts, IMPACT_MS + 100); drop(debris, DEBRIS_MS); drop(fizzles, FIZZLE_MS); drop(floats, FLOAT_MS); drop(waves, WAVE_MS); drop(blasts, BURST_MS);
   }
   function wake() {
     if (!raf && !doc.hidden) raf = requestAnimationFrame(frame);
@@ -857,7 +944,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
       a.preload = 'auto';
       a.volume = 0.85;
       a.addEventListener('error', () => { root.dataset.audio = 'error'; });
-      a.src = 'intro.ogg?v=9';
+      a.src = 'intro.ogg?v=10';
       audio = a;
       root.dataset.audio = 'starting';
       const p = a.play();
@@ -913,6 +1000,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     state = 'run';
     results = null;
     runScore = 0; shown = 0; combo = 0;
+    streak = 0; charges = 0; chargeT0 = -Infinity; burstGuardUntil = 0;
     heat = 0; heatT = 0; ventT0 = null;
     runAcc = 0; resumeAt = t;
     runShots = 0;
@@ -929,12 +1017,41 @@ export function mount(root, { storagePrefix = APP } = {}) {
     renderText(t); renderCombo();
     wake();
   }
+  /** AC-22: a swipe in a run spends one charge and destroys every target on screen. */
+  function burst(t) {
+    if (state !== 'run' || charges < 1 || t < burstGuardUntil) return false;
+    const rt = runNow(t), hx = W / 2 / S, hy = H / 2 / S;
+    const targets = [];
+    for (const d of drones) {
+      const p = dronePos(d, rt);
+      if (p.u >= 0 && p.u <= 1 && Math.abs(p.x) <= hx && Math.abs(p.y) <= hy) targets.push({ d, p });
+    }
+    if (!targets.length) return false;                // AC-22d: keep the charge
+    charges--; bursts++;
+    burstGuardUntil = t + BURST_GUARD_MS;
+    const pts = 10 * Math.max(1, combo);              // D33: as a hit at the current combo; combo/streak unchanged
+    for (const { d, p } of targets) {
+      drones.splice(drones.indexOf(d), 1);
+      bankPoints(pts);
+      const x = cx + p.x * S, y = cy + p.y * S;
+      impacts.push({ id: 1000 + bursts * 7 + d.id, t0: t, combo: Math.max(1, combo), x, y, small: true });
+      debris.push({ id: d.id + 500, t0: t, x, y, seed: d.id });
+      floats.push({ t0: t, text: `+${pts}`, x, y });
+    }
+    for (const b of bolts) b.robbed = true;          // AC-22b
+    blasts.push({ t0: t, id: bursts });
+    gainUntil = t + GAIN_MS;
+    root.dataset.last = 'burst';
+    drawAll(t); renderState(t);
+    wake();
+    return true;
+  }
   function shoot(t) {
     const rt = runNow(t);
     if (venting(rt)) { clickT0 = t; wake(); return; }       // locked: no bolt, a dull click
     heat = heatAt(rt) + HEAT_SHOT; heatT = rt;
     if (heat >= 1) {                                 // overheat: vent for 2 s, combo resets
-      heat = 1; ventT0 = rt; ventFlashT0 = t; combo = 0; overheats++;
+      heat = 1; ventT0 = rt; ventFlashT0 = t; combo = 0; streak = 0; overheats++;
       renderCombo();
     }
     shots++; runShots++;
@@ -959,6 +1076,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const rankBefore = rankOf(xpAtStart), rankNow = rankOf(xp);
     results = { score: runScore, newBest, best, gain: xp - xpAtStart, rankBefore, rankNow };
     drones.length = 0;
+    charges = 0; streak = 0;                         // AC-21d: unused charges are lost at the end
     shown = runScore;                                // AC-4 r6.3: the run score is the results headline
     gainUntil = t + 600;
     if (newBest) waves.push({ t0: t, gold: false });
@@ -1016,6 +1134,17 @@ export function mount(root, { storagePrefix = APP } = {}) {
     onPinch();
   });
 
+  // AC-7 / AC-22 (r7): a swipe arrives as an arrow keydown (Meta docs:
+  // ArrowUp/Down/Left/Right). Only during an active run are the four arrows
+  // consumed (no focus move, no scroll); in every other state they are left
+  // to the system. Back/Escape/history are never touched.
+  doc.addEventListener('keydown', (e) => {
+    if (!ARROWS.has(e.key) || state !== 'run') return;
+    e.preventDefault();
+    if (e.repeat) return;
+    burst(now());
+  });
+
   // AC-8 / AC-16f / AC-19: hidden → no frames; a run pauses; the intro stops
   // (and on return goes straight to ready); effects are dropped.
   function flush() {
@@ -1030,7 +1159,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     }
     if (state === 'results') { clearResultsTimers(); rankUpUntil = 0; resultsT0 = -Infinity; setBar(xpFrac(xp), false); }
     bolts.length = 0;
-    impacts.length = 0; debris.length = 0; fizzles.length = 0; floats.length = 0; waves.length = 0;
+    impacts.length = 0; debris.length = 0; fizzles.length = 0; floats.length = 0; waves.length = 0; blasts.length = 0;
+    chargeT0 = -Infinity; burstGuardUntil = 0;
     skipFade = null;
     gainUntil = 0; recoilT0 = -Infinity; clickT0 = -Infinity;
     shown = inRun() || state === 'results' ? runScore : total;
@@ -1077,7 +1207,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
       return {
         state, introMs: state === 'intro' ? Math.round(introTime(t)) : null, runMs: Math.round(rt),
         runScore, total, xp, best, rank: RANKS[rankOf(xp)].name, look: RANKS[lookRank].name,
-        combo, heat: +(inRun() ? heatAt(rt) : 0).toFixed(3), venting: inRun() && venting(rt),
+        combo, streak, charges, bursts, heat: +(inRun() ? heatAt(rt) : 0).toFixed(3), venting: inRun() && venting(rt),
         shots, hits, misses, overheats, bolts: bolts.length, hitRadiusPx: HIT_R * S,
         held: heldObject ? { x: heldObject.x * S, y: heldObject.y * S } : null,
         drones: drones.map((d) => { const p = dronePos(d, rt); return { id: d.id, x: +(p.x * S).toFixed(1), y: +(p.y * S).toFixed(1), u: +p.u.toFixed(3), dist: +(Math.hypot(p.x, p.y) * S).toFixed(1) }; }),
@@ -1095,6 +1225,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
       const d = makeDrone(runNow(now()), { angle, centerIn, crossMs });
       drones.push(d); wake(); return d.id;
     },
+    /** Set the Burst charges (0–3) for the current run. */
+    setCharges(n) { if (!inRun()) return null; charges = Math.max(0, Math.min(BURST_CAP, n | 0)); redraw(); return charges; },
+    /** Same as a swipe: fire a Burst if allowed. Returns true if it fired. */
+    burst() { return burst(now()); },
     clearDrones() { drones.length = 0; heldObject = null; redraw(); },
     /** Fast-forward the run clock (drones, timer, heat and vent move with it). */
     ffwd(ms) { if (!inRun()) return null; runAcc += ms; if (state === 'run') { /* resumeAt unchanged */ } wake(); return Math.round(runNow(now())); },
