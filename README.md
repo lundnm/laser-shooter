@@ -25,6 +25,7 @@ A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens o
 ## Battery, sound and offline
 
 - Frames only run during the intro, during a run, and while effects finish. Hiding the display pauses a run.
+- A small red arrow at the edge warns where the next asteroid will come in. Asteroids ease off a little from 40 s to 53 s, then speed up again for the finale.
 - The intro has a short instrumental soundtrack that fades out slowly. During a run, each shot has a soft laser sound, each asteroid hit a small explosion, and a Burst one bigger boom. If the glasses block audio, everything plays silently.
 - A service worker caches the app (including the intro and its sound), so it works offline after one online launch.
 

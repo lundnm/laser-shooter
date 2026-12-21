@@ -21,7 +21,7 @@
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=11';
+import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=12';
 
 const APP = 'laser-shooter';
 export const COMBO_CAP = 10;
@@ -329,6 +329,16 @@ export function mount(root, { storagePrefix = APP } = {}) {
   // ------------------------------------------------------------- drones
   // Positions are in units of S, relative to the display centre.
   function speedAt(rt) { return 1.4 / lerp(4000, 1800, clamp01(rt / RUN_MS)); }   // S per ms
+  // AC-15(d) r7.3 / D46: asteroids spawned 40.0–53.0 s cross at 85% speed,
+  // set at spawn and held; full ramp again from 53.0 s.
+  const SLOW_FROM = 40000, SLOW_TO = 53000, SLOW_K = 0.85;
+  const spawnSpeed = (rt) => speedAt(rt) * (rt >= SLOW_FROM && rt < SLOW_TO ? SLOW_K : 1);
+  // AC-24 / D42: a warning arrow shows WARN_MS before the asteroid's outline
+  // first enters the view. Each auto-spawned asteroid gets an off-screen
+  // pre-roll (straight-line, along its heading) so its entry lands exactly
+  // WARN_MS after spawn; spawn gaps, count and the cap are unchanged.
+  const WARN_MS = 800, WARN_OUT_MS = 120;
+  let arrows = [], arrowLog = [];
   function maxOn(rt) { const p = rt / RUN_MS; return p < 0.15 ? 1 : p < 0.45 ? 2 : 3; }
   function gapAt(rt) { return lerp(1800, 700, clamp01(rt / RUN_MS)); }
   function makeDrone(rt, o = {}) {
@@ -344,21 +354,81 @@ export function mount(root, { storagePrefix = APP } = {}) {
       const off = o.angle != null ? 0 : (rng() - 0.5) * 0.7 * HIT_R;
       curve = o.angle != null ? 0 : (rng() < 0.5 ? 0 : (rng() - 0.5) * 0.16);
       ax = -dx * 0.7 - dy * off; ay = -dy * 0.7 + dx * off; L = 1.4;
-      dur = o.crossMs != null ? o.crossMs : L / speedAt(rt);
+      dur = o.crossMs != null ? o.crossMs : L / spawnSpeed(rt);
     }
     const t0 = o.centerIn != null ? rt + o.centerIn - dur / 2 : rt;
     const id = ++droneId;
+    if (!o.from) planArrow({ id, t0, dur, ax, ay, dx, dy, L, curve, pre: 0 }, rt, o.centerIn == null);
     // Tumble 10–40°/s (visual only). The held object keeps shape 0 so the
     // first run's first asteroid is the same rock the intro showed.
-    return { id, t0, dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1, spinRate: (10 + 30 * rng()) * Math.PI / 180 / 1000, shape: o.from ? 0 : 1 + Math.floor(rng() * 1e6) };
+    return { id, t0: t0 + (o.from ? 0 : pendingPre), dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1, spinRate: (10 + 30 * rng()) * Math.PI / 180 / 1000, shape: o.from ? 0 : 1 + Math.floor(rng() * 1e6) };
+  }
+  let pendingPre = 0;
+  /** Outline of a drone inside the view at path fraction u (S units). */
+  function inView(d, u) {
+    const p = dronePos(d, d.t0 + u * d.dur), r = 0.04;
+    return Math.abs(p.x) - r < W / 2 / S && Math.abs(p.y) - r < H / 2 / S;
+  }
+  /** Find the entry point, set the pre-roll (auto spawns) and queue the arrow. */
+  function planArrow(d, rt, auto) {
+    pendingPre = 0;
+    // Auto spawns may pre-roll backwards (u < 0), so search from far outside;
+    // test spawns start where they are.
+    let lo = auto ? -2 : 0, hi = 0.5;
+    if (inView(d, lo)) return;                       // already visible: no arrow
+    if (!inView(d, hi)) return;
+    for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (inView(d, m)) hi = m; else lo = m; }
+    const eOff = hi * d.dur;                         // ms from path start to entry
+    if (auto) pendingPre = WARN_MS - eOff;           // entry exactly WARN_MS after spawn (eOff may be < 0)
+    const enter = d.t0 + pendingPre + eOff;
+    const show = Math.max(rt, enter - WARN_MS);
+    if (enter - show < 150) return;                  // too late to warn usefully (test spawns only)
+    const p0 = dronePos(d, d.t0 + hi * d.dur), p1 = dronePos(d, d.t0 + (hi + 0.01) * d.dur);
+    const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    const pos = arrowSpot(p0.x * S, p0.y * S, ang);
+    const a = { id: d.id, show, enter, x: Math.round(pos.x), y: Math.round(pos.y), angle: Math.round(ang * 180 / Math.PI) };
+    arrows.push(a);
+    arrowLog.push({ ...a, show: Math.round(show), enter: Math.round(enter) });
+    if (arrowLog.length > 200) arrowLog.shift();
+  }
+  /** Clamp an entry point (px from centre) to the edge inset; slide off the HUD. */
+  function arrowSpot(ex, ey, ang) {
+    const m = 20, hx = W / 2 - m, hy = H / 2 - m;
+    // Push the point out to the inset box edge it is nearest to.
+    let x = Math.max(-hx, Math.min(hx, ex)), y = Math.max(-hy, Math.min(hy, ey));
+    const onX = Math.abs(ex) / hx >= Math.abs(ey) / hy;
+    if (onX) x = Math.sign(ex || 1) * hx; else y = Math.sign(ey || 1) * hy;
+    const avoid = [];
+    const rootR = root.getBoundingClientRect();
+    for (const el of [scoreEl, doc.getElementById('status-line'), doc.getElementById('ls-pips')]) {
+      if (!el) continue;
+      let r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      // Full-width text blocks (numeral, status line): use the text's own box.
+      if (el !== doc.getElementById('ls-pips')) {
+        try { const rg = doc.createRange(); rg.selectNodeContents(el); const tr = rg.getBoundingClientRect(); if (tr.width) r = tr; } catch { /* keep block */ }
+      }
+      avoid.push({ l: r.left - rootR.left - W / 2 - 16, r: r.right - rootR.left - W / 2 + 16, t: r.top - rootR.top - H / 2 - 16, b: r.bottom - rootR.top - H / 2 + 16 });
+    }
+    const hit = (px, py) => avoid.some((z) => px > z.l && px < z.r && py > z.t && py < z.b);
+    if (!hit(x, y)) return { x, y };
+    for (let k = 1; k < 40; k++) {
+      for (const sgn of [1, -1]) {
+        const nx = onX ? x : Math.max(-hx, Math.min(hx, x + sgn * k * 8));
+        const ny = onX ? Math.max(-hy, Math.min(hy, y + sgn * k * 8)) : y;
+        if (!hit(nx, ny)) return { x: nx, y: ny };
+      }
+    }
+    return { x, y };
   }
   function dronePos(d, rt) {
-    const u = (rt - d.t0) / d.dur, s = d.L * u, c = d.curve * Math.sin(Math.PI * 2 * u);
+    const u = (rt - d.t0) / d.dur, s = d.L * u, c = u < 0 ? 0 : d.curve * Math.sin(Math.PI * 2 * u);
     return { x: d.ax + d.dx * s - d.dy * c, y: d.ay + d.dy * s + d.dx * c, u };
   }
   function stepRun(rt) {
     if (ventT0 != null && rt >= ventT0 + VENT_MS) { ventT0 = null; heat = 0; heatT = rt; }
     for (let i = drones.length - 1; i >= 0; i--) if (dronePos(drones[i], rt).u >= 1) drones.splice(i, 1);
+    if (arrows.length) arrows = arrows.filter((a) => rt < a.enter + WARN_OUT_MS);
     if (autoSpawn && rt >= nextSpawn && drones.length < maxOn(rt)) {
       drones.push(makeDrone(rt));
       nextSpawn = rt + gapAt(rt);
@@ -718,6 +788,27 @@ export function mount(root, { storagePrefix = APP } = {}) {
       drawAsteroid(ctx, cx + p.x * S, cy + p.y * S, r, d.spin + d.spinDir * age * d.spinRate, fade, d.shape);
     }
   }
+  // AC-24: small hollow red chevron at the entry edge, pointing along the path.
+  const ARROW_PTS = [[11, 0], [-3, -10], [-9, -10], [3, 0], [-9, 10], [-3, 10]];   // ~20 px long
+  function drawArrows(ctx, t) {
+    if (!arrows.length || !(state === 'run' || state === 'paused')) return;
+    const rt = runNow(t);
+    for (const a of arrows) {
+      if (rt < a.show || rt >= a.enter + WARN_OUT_MS) continue;
+      const out = rt > a.enter ? 1 - (rt - a.enter) / WARN_OUT_MS : 1;
+      const pulse = 0.8 + 0.2 * Math.cos(((rt - a.show) / 400) * Math.PI * 2);   // gentle, 2.5 Hz max 2 pulses
+      const inA = clamp01((rt - a.show) / 120);
+      const al = out * inA * pulse;
+      const ang = (a.angle * Math.PI) / 180, co = Math.cos(ang), si = Math.sin(ang);
+      const X = cx + a.x, Y = cy + a.y;
+      ctx.beginPath();
+      ARROW_PTS.forEach(([px, py], i) => { const qx = X + px * co - py * si, qy = Y + px * si + py * co; i ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); });
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = `rgba(255,50,40,${0.35 * al})`; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = `rgba(255,95,80,${al})`; ctx.lineWidth = 2.2; ctx.stroke();
+    }
+  }
   function drawFx(t) {
     const ctx = fctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -735,6 +826,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     }
     ctx.globalCompositeOperation = 'lighter';
     drawDrones(ctx, t);
+    drawArrows(ctx, t);
     for (const wv of waves) drawWave(ctx, wv, t);
     for (const bl of blasts) drawBlast(ctx, bl, t);
     for (const im of impacts) drawImpact(ctx, im, t);
@@ -1129,11 +1221,11 @@ export function mount(root, { storagePrefix = APP } = {}) {
     heat = 0; heatT = 0; ventT0 = null;
     runAcc = 0; resumeAt = t;
     runShots = 0;
-    drones.length = 0; waves.length = 0;
+    drones.length = 0; waves.length = 0; arrows = [];
     rng = mulberry32(seedOverride != null ? seedOverride : (Math.random() * 4294967296) >>> 0);
     xpAtStart = xp;
     if (heldObject) {                                // AC-19e: the object is the first drone
-      drones.push(makeDrone(0, { from: heldObject }));
+      drones.push(makeDrone(0, { from: heldObject })); arrows = [];
       heldObject = null;
       nextSpawn = 0;
     } else {
@@ -1203,7 +1295,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (newBest) { best = runScore; writeNum(K('best'), best); }
     const rankBefore = rankOf(xpAtStart), rankNow = rankOf(xp);
     results = { score: runScore, newBest, best, gain: xp - xpAtStart, rankBefore, rankNow };
-    drones.length = 0;
+    drones.length = 0; arrows = [];
     charges = 0; streak = 0;                         // AC-21d: unused charges are lost at the end
     shown = runScore;                                // AC-4 r6.3: the run score is the results headline
     gainUntil = t + 600;
@@ -1358,12 +1450,17 @@ export function mount(root, { storagePrefix = APP } = {}) {
     },
     /** AC-23(j): the sound trigger log [{name, t, played, voices, reason}] and AC-20 intro gain. */
     sound() { return { ctx: sfx.ctx ? sfx.ctx.state : 'none', loaded: Object.keys(sfx.buf), introGain: introGainNow(), introMode: root.dataset.audioMode || 'none', introFading: !!introFade, log: sfx.log.slice() }; },
+    /** AC-24(e): the arrow log [{id, show, enter, x, y, angle}] (run ms; x/y px from centre) and live arrows. */
+    arrows() { return { log: arrowLog.slice(), live: arrows.map((a) => ({ id: a.id })) }; },
+    clearArrowLog() { arrowLog.length = 0; return true; },
+    /** AC-15(d): crossing speed factor for a spawn at run time rt. */
+    speedFactor(rt) { return spawnSpeed(rt) / speedAt(rt); },
     clearSoundLog() { sfx.log.length = 0; return true; },
     /** Set the Burst charges (0–3) for the current run. */
     setCharges(n) { if (!inRun()) return null; charges = Math.max(0, Math.min(BURST_CAP, n | 0)); redraw(); return charges; },
     /** Same as a swipe: fire a Burst if allowed. Returns true if it fired. */
     burst() { return burst(now()); },
-    clearDrones() { drones.length = 0; heldObject = null; redraw(); },
+    clearDrones() { drones.length = 0; arrows = []; heldObject = null; redraw(); },
     /** Fast-forward the run clock (drones, timer, heat and vent move with it). */
     ffwd(ms) { if (!inRun()) return null; runAcc += ms; if (state === 'run') { /* resumeAt unchanged */ } wake(); return Math.round(runNow(now())); },
     endRun() { if (state !== 'run') return null; runAcc += RUN_MS; wake(); return true; },
