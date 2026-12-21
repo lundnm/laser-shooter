@@ -25,7 +25,7 @@ A short shooting game for **Meta Ray-Ban Display** glasses. Every launch opens o
 ## Battery, sound and offline
 
 - Frames only run during the intro, during a run, and while effects finish. Hiding the display pauses a run.
-- The intro has a short instrumental soundtrack (gameplay is silent). If the glasses block audio, the intro plays silently.
+- The intro has a short instrumental soundtrack that fades out slowly. During a run, each shot has a soft laser sound, each asteroid hit a small explosion, and a Burst one bigger boom. If the glasses block audio, everything plays silently.
 - A service worker caches the app (including the intro and its sound), so it works offline after one online launch.
 
 ## Data
@@ -38,6 +38,7 @@ Saved on the device only (`localStorage`): lifetime total (`laser-shooter:score`
 |---|---|
 | `index.html`, `style.css`, `app.js` | The game: scope, drones, bolts, heat, runs, ranks |
 | `intro.js`, `intro.ogg` | The launch intro (procedural canvas art) and its soundtrack |
+| `sfx-laser.ogg`, `sfx-hit.ogg`, `sfx-burst.ogg` | Gameplay sounds (laser, asteroid hit, Burst) |
 | `status-line.js`, `status-line.css` | Time and temperature line |
 | `holo-font.woff2` | Numerals (Orbitron, SIL Open Font License, see `holo-font-OFL.txt`) |
 | `sw.js` | Service worker for offline use |

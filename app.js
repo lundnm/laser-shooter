@@ -21,7 +21,7 @@
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=10';
+import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=11';
 
 const APP = 'laser-shooter';
 export const COMBO_CAP = 10;
@@ -875,6 +875,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
         debris.push({ id: b.id, t0: t, x: cx + hit.p.x * S, y: cy + hit.p.y * S });
         floats.push({ t0: t, text: `+${pts}` });
         gainUntil = t + GAIN_MS;
+        playSfx('hit');
       }
     } else if (b.robbed) {                            // AC-22b: the Burst took its target: fizzle, not a miss
       root.dataset.last = 'robbed';
@@ -893,6 +894,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     const t = now();
     if (state === 'intro' && introHold == null) {
       const it = introTime(t);
+      if (it >= INTRO_FADE_AT && audio && !introFade) fadeIntro(Math.max(2000, INTRO_MS - it));
       if (it >= TEXT_AT && !textShown) revealText();
       if (it >= INTRO_MS) finishIntro(t);
     }
@@ -936,39 +938,161 @@ export function mount(root, { storagePrefix = APP } = {}) {
   function redraw() { const t = now(); drawAll(t); renderScore(t); renderCombo(); renderText(t); renderState(t); }
 
   // ------------------------------------------------------------- intro
+  // AC-20 (r7.2): the intro cue. Played by an <audio> element (starts at
+  // once, same autoplay rules as before). When Web Audio is running it is
+  // routed through a GainNode at the start (the cue is near-silent there), so
+  // the fade is a sample-accurate equal-power curve; otherwise the element's
+  // volume follows the same curve every 20 ms. It is never paused while its
+  // gain is above silence: pause() only after the curve has reached 0. The
+  // file itself also ends in a long natural tail to silence (14 s).
+  const INTRO_FADE_AT = INTRO_MS - 2300;             // full intro: 2.3 s fade, silent as the ready text lands
+  const INTRO_SKIP_FADE_MS = 1200;                   // skip: 1.2 s
+  const INTRO_VOL = 0.85;
+  const fadeCurve = (p) => Math.cos(clamp01(p) * Math.PI / 2) ** 1.5;   // smooth, no steps, ends at 0
+  let introGainNode = null, introFade = null, introFadeTimer = 0, introIv = 0;
   function startAudio() {
     root.dataset.audio = 'off';
     if (testIntro != null) return;                   // tests: silent, deterministic
     try {
       const a = new Audio();
       a.preload = 'auto';
-      a.volume = 0.85;
+      a.volume = INTRO_VOL;
       a.addEventListener('error', () => { root.dataset.audio = 'error'; });
-      a.src = 'intro.ogg?v=10';
+      a.addEventListener('ended', () => { if (audio === a) { audio = null; root.dataset.audio = 'ended'; } });
+      a.src = 'intro.ogg?v=11';
       audio = a;
       root.dataset.audio = 'starting';
       const p = a.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => { if (audio === a) root.dataset.audio = 'playing'; }, () => { root.dataset.audio = 'blocked'; });
-      }
+      const onPlaying = () => {
+        if (audio !== a) return;
+        root.dataset.audio = 'playing';
+        // Route through Web Audio only if it is already running and we are
+        // still in the cue's near-silent opening (no audible switch).
+        try {
+          if (sfx.ctx && sfx.ctx.state === 'running' && a.currentTime < 0.35 && !introFade) {
+            const src = sfx.ctx.createMediaElementSource(a);
+            introGainNode = sfx.ctx.createGain();
+            introGainNode.gain.value = INTRO_VOL;
+            a.volume = 1;
+            src.connect(introGainNode).connect(sfx.ctx.destination);
+            root.dataset.audioMode = 'webaudio';
+          } else root.dataset.audioMode = 'element';
+        } catch { root.dataset.audioMode = 'element'; }
+      };
+      if (p && typeof p.then === 'function') p.then(onPlaying, () => { root.dataset.audio = 'blocked'; });
+      else onPlaying();
     } catch { root.dataset.audio = 'off'; }
   }
-  function fadeAudio(ms = 700) {
+  /** Fade the intro cue to silence over `ms` on the equal-power curve, then pause it. */
+  function fadeIntro(ms) {
     const a = audio;
-    if (!a) return;
+    if (!a || introFade) return;
+    introFade = { t0: now(), ms };
+    root.dataset.audio = 'fading';
+    if (a.paused) { stopIntroNow(); return; }
+    if (introGainNode) {
+      try {
+        const g = introGainNode.gain, ct = sfx.ctx.currentTime, n = 64, curve = new Float32Array(n);
+        const from = g.value;
+        for (let i = 0; i < n; i++) curve[i] = from * fadeCurve(i / (n - 1));
+        g.cancelScheduledValues(ct);
+        g.setValueCurveAtTime(curve, ct, ms / 1000);
+      } catch { introGainNode = null; }
+    }
+    if (!introGainNode) {
+      const v0 = a.volume;
+      introIv = setInterval(() => {
+        const q = (now() - introFade.t0) / ms;
+        try { a.volume = Math.max(0, v0 * fadeCurve(q)); } catch { /* ignore */ }
+        if (q >= 1) { clearInterval(introIv); introIv = 0; }
+      }, 20);
+    }
+    introFadeTimer = setTimeout(() => stopIntroNow(), ms + 120);   // gain is 0 by now
+  }
+  /** Stop the cue at once: only after the fade has reached 0, or when the app is leaving (hide, Back) or a test seeks. */
+  function stopIntroNow() {
+    clearTimeout(introFadeTimer); clearInterval(introIv); introIv = 0;
+    const a = audio;
     audio = null;
-    if (ms <= 0 || a.paused) { try { a.pause(); } catch { /* ignore */ } root.dataset.audio = 'ended'; return; }
-    const v0 = a.volume, t0 = now();
-    const iv = setInterval(() => {
-      const q = (now() - t0) / ms;
-      if (q >= 1 || doc.hidden) {
-        clearInterval(iv);
-        try { a.pause(); } catch { /* ignore */ }
-        root.dataset.audio = 'ended';
-        return;
+    if (a) { try { a.pause(); } catch { /* ignore */ } }
+    root.dataset.audio = a ? 'ended' : root.dataset.audio;
+  }
+  function introGainNow() {
+    if (introGainNode) return +introGainNode.gain.value.toFixed(4);
+    if (audio) return +audio.volume.toFixed(4);
+    return 0;
+  }
+
+  // AC-23 (r7.2): gameplay sound. Web Audio, buffers fetched from the bundle
+  // and decoded at load; a 4-voice cap (oldest fades out over ~20 ms, never a
+  // click); the same sound re-triggered within 40 ms is skipped; a limiter on
+  // the bus so the sum never clips; levels ~7–11 dB under the intro's peak.
+  // Only in a run. Blocked or failed audio = silence, nothing waits on it.
+  const sfx = (() => {
+    const o = { ctx: null, bus: null, buf: {}, voices: [], last: {}, log: [] };
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return o;
+      o.ctx = new AC({ latencyHint: 'interactive' });
+      const lim = o.ctx.createDynamicsCompressor();
+      lim.threshold.value = -6; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+      o.bus = o.ctx.createGain();
+      o.bus.connect(lim).connect(o.ctx.destination);
+      for (const name of ['laser', 'hit', 'burst']) {
+        fetch(`sfx-${name}.ogg?v=11`)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('http'))))
+          .then((ab) => o.ctx.decodeAudioData(ab))
+          .then((b) => { o.buf[name] = b; }, () => { /* silent fallback */ });
       }
-      try { a.volume = Math.max(0, v0 * (1 - q)); } catch { /* ignore */ }
-    }, 50);
+    } catch { o.ctx = null; }
+    return o;
+  })();
+  const SFX_GAIN = { laser: 0.3, hit: 0.38, burst: 0.38 };
+  function unlockAudio() {
+    if (sfx.ctx && sfx.ctx.state === 'suspended') { try { sfx.ctx.resume().catch(() => {}); } catch { /* ignore */ } }
+  }
+  function playSfx(name, pan = 0) {
+    const t = now();
+    const entry = { name, t: Math.round(t), played: false, voices: 0 };
+    sfx.log.push(entry);
+    if (sfx.log.length > 200) sfx.log.shift();
+    if (state !== 'run') { entry.reason = 'not-run'; return; }
+    const ctx = sfx.ctx, b = sfx.buf[name];
+    if (!ctx || !b) { entry.reason = ctx ? 'not-loaded' : 'no-audio'; return; }
+    if (ctx.state !== 'running') { unlockAudio(); entry.reason = 'suspended'; return; }
+    if (t - (sfx.last[name] || -1e9) < 40) { entry.reason = 'retrigger'; return; }
+    sfx.last[name] = t;
+    try {
+      const ct = ctx.currentTime;
+      sfx.voices = sfx.voices.filter((v) => !v.done);
+      while (sfx.voices.length >= 4) {               // voice cap: fade the oldest out, no click
+        const v = sfx.voices.shift();
+        try { v.g.gain.cancelScheduledValues(ct); v.g.gain.setTargetAtTime(0, ct, 0.012); v.src.stop(ct + 0.08); } catch { /* ignore */ }
+        v.done = true;
+      }
+      const src = ctx.createBufferSource(); src.buffer = b;
+      const g = ctx.createGain(); g.gain.value = SFX_GAIN[name] || 0.3;
+      let node = src.connect(g);
+      if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; node = node.connect(p); }
+      node.connect(sfx.bus);
+      const v = { src, g, done: false, name };
+      src.onended = () => { v.done = true; };
+      src.start();
+      sfx.voices.push(v);
+      entry.played = true;
+      entry.voices = sfx.voices.length;
+    } catch { entry.reason = 'error'; }
+  }
+  /** AC-23(g): fade everything in flight out within ~0.3 s. */
+  function stopSfx(sec = 0.25) {
+    if (!sfx.ctx) return;
+    const ct = sfx.ctx.currentTime;
+    for (const v of sfx.voices) {
+      if (v.done) continue;
+      try { v.g.gain.cancelScheduledValues(ct); v.g.gain.setTargetAtTime(0, ct, sec / 4); v.src.stop(ct + sec); } catch { /* ignore */ }
+      v.done = true;
+    }
+    sfx.voices = [];
   }
   function revealText() {
     textShown = true;
@@ -980,7 +1104,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     introHold = null; skipFade = null;
     heldObject = { x: HELD.x, y: HELD.y };
     if (!textShown) revealText();
-    fadeAudio(800);
+    if (audio && !introFade) fadeIntro(INTRO_SKIP_FADE_MS);   // normally already fading since INTRO_FADE_AT
     renderText(t);
   }
   function skipIntro(t) {
@@ -990,7 +1114,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     skipFade = { from: it, t0: t };
     introHold = null;
     introT0 = t - POWER_AT;
-    fadeAudio(600);
+    fadeIntro(INTRO_SKIP_FADE_MS);
+    unlockAudio();                                   // the pinch is a gesture
     wake();
   }
 
@@ -1040,6 +1165,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     }
     for (const b of bolts) b.robbed = true;          // AC-22b
     blasts.push({ t0: t, id: bursts });
+    playSfx('burst');                                 // D39: one big boom, not one per rock
     gainUntil = t + GAIN_MS;
     root.dataset.last = 'burst';
     drawAll(t); renderState(t);
@@ -1056,11 +1182,13 @@ export function mount(root, { storagePrefix = APP } = {}) {
     }
     shots++; runShots++;
     bolts.push({ id: shots, t0: t, side: runShots % 2 === 1 ? 1 : -1, od: combo >= COMBO_CAP, comet: lookRank >= 3 });
+    playSfx('laser', runShots % 2 === 1 ? 0.3 : -0.3);
     recoilT0 = t;
     drawAll(t); renderState(t);
     wake();
   }
   function beginEnd(t) {
+    stopSfx(0.25);
     runAcc = RUN_MS;
     state = 'ending';
     endT0 = t;
@@ -1097,6 +1225,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     wake();
   }
   function pauseRun(t) {
+    stopSfx(0.05);
     runAcc = runNow(t);
     state = 'paused';
     // AC-16f: bolts in flight resolve now by the hit rule, judged where the
@@ -1116,6 +1245,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   // ------------------------------------------------------------ input
   function onPinch() {
     const t = now();
+    unlockAudio();                                   // AC-23(h): a pinch unlocks Web Audio if needed
     if (state === 'intro') skipIntro(t);
     else if (state === 'ready') startRun(t);
     else if (state === 'run') shoot(t);
@@ -1151,7 +1281,8 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     const t = now();
-    if (state === 'intro') { fadeAudio(0); finishIntro(t); }
+    if (state === 'intro') { stopIntroNow(); finishIntro(t); }
+    stopSfx(0.05);
     if (state === 'run') pauseRun(t);
     if (state === 'ending') {
       while (bolts.length) resolveBolt(bolts.shift(), t, RUN_MS, false);
@@ -1211,7 +1342,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
         shots, hits, misses, overheats, bolts: bolts.length, hitRadiusPx: HIT_R * S,
         held: heldObject ? { x: heldObject.x * S, y: heldObject.y * S } : null,
         drones: drones.map((d) => { const p = dronePos(d, rt); return { id: d.id, x: +(p.x * S).toFixed(1), y: +(p.y * S).toFixed(1), u: +p.u.toFixed(3), dist: +(Math.hypot(p.x, p.y) * S).toFixed(1) }; }),
-        audio: root.dataset.audio,
+        audio: root.dataset.audio, audioMode: root.dataset.audioMode || 'none', introGain: introGainNow(),
       };
     },
     seed(n) { seedOverride = n >>> 0; rng = mulberry32(seedOverride); return seedOverride; },
@@ -1225,6 +1356,9 @@ export function mount(root, { storagePrefix = APP } = {}) {
       const d = makeDrone(runNow(now()), { angle, centerIn, crossMs });
       drones.push(d); wake(); return d.id;
     },
+    /** AC-23(j): the sound trigger log [{name, t, played, voices, reason}] and AC-20 intro gain. */
+    sound() { return { ctx: sfx.ctx ? sfx.ctx.state : 'none', loaded: Object.keys(sfx.buf), introGain: introGainNow(), introMode: root.dataset.audioMode || 'none', introFading: !!introFade, log: sfx.log.slice() }; },
+    clearSoundLog() { sfx.log.length = 0; return true; },
     /** Set the Burst charges (0–3) for the current run. */
     setCharges(n) { if (!inRun()) return null; charges = Math.max(0, Math.min(BURST_CAP, n | 0)); redraw(); return charges; },
     /** Same as a swipe: fire a Burst if allowed. Returns true if it fired. */
@@ -1237,7 +1371,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     setBest(n) { best = n == null ? null : Math.max(0, n | 0); try { if (best == null) localStorage.removeItem(K('best')); else writeNum(K('best'), best); } catch { /* ignore */ } redraw(); return best; },
     setScore(n) { total = Math.max(0, n | 0); shown = inRun() ? runScore : total; writeNum(K('score'), total); redraw(); return total; },
     /** Freeze the intro at `ms` (for stills). */
-    seekIntro(ms) { if (state !== 'intro') return null; fadeAudio(0); introHold = Math.max(0, Math.min(INTRO_MS - 1, ms)); skipFade = null; if (introHold >= TEXT_AT) revealText(); redraw(); return introHold; },
+    seekIntro(ms) { if (state !== 'intro') return null; stopIntroNow(); introHold = Math.max(0, Math.min(INTRO_MS - 1, ms)); skipFade = null; if (introHold >= TEXT_AT) revealText(); redraw(); return introHold; },
     /** Resume playing from the held time. */
     playIntro() { if (state !== 'intro' || introHold == null) return null; introT0 = now() - introHold; introHold = null; wake(); return true; },
     skipIntro() { skipIntro(now()); return state; },
