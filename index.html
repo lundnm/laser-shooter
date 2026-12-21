@@ -3,30 +3,39 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Holo-Scope: pinch to fire red plasma bolts at whatever you're looking at, through a holographic sniper scope, and rack up points.">
+  <meta name="description" content="Holo-Scope: Strike Runs. Launch into orbit, then lead your shots on drifting drones through a holographic sniper scope in 60-second runs. Beat your best and rank up.">
   <meta name="mrbd-web-app-capable" content="yes">
   <meta name="application-name" content="Laser Shooter">
   <title>Laser Shooter</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="preload" href="holo-font.woff2?v=6" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="status-line.css?v=1">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
-  <!-- One screen. The scope is the only control: select (pinch) fires.
-       Arrows, Back and the system menu are left to the system. The effects
-       canvas sits behind the scope button and never takes input; the score,
-       combo and milestone labels sit above and below it, never over it. -->
-  <main id="ls-app" class="ls" data-app="laser-shooter" data-sl-host>
+  <!-- One screen. The scope is the only control: select (pinch) skips the
+       intro, starts a run, fires, resumes. Arrows, Back and the system menu
+       are left to the system. The effects canvas (intro, drones, bolts) sits
+       behind the scope button and never takes input; the text sits above
+       and below the button, never over it. -->
+  <main id="ls-app" class="ls is-intro" data-app="laser-shooter" data-sl-host>
     <canvas id="ls-fx" class="ls-fx" aria-hidden="true"></canvas>
-    <p id="ls-score" class="ls-score" aria-label="Score">0</p>
+    <p id="ls-score" class="ls-score ls-text" aria-label="Total score">0</p>
     <p id="ls-combo" class="ls-combo" aria-hidden="true"><span id="ls-combo-n" class="ls-combo-n"></span><span id="ls-max" class="ls-max">MAX</span></p>
+    <div id="ls-rank" class="ls-rank ls-text">
+      <p id="ls-rank-name" class="ls-rank-name"></p>
+      <div class="ls-xp" aria-hidden="true"><div id="ls-xp-fill" class="ls-xp-fill"></div></div>
+    </div>
     <button type="button" id="ls-fire" class="ls-fire" aria-label="Fire laser">
       <canvas id="ls-sight" class="ls-sight" aria-hidden="true"></canvas>
     </button>
-    <p id="ls-milestone" class="ls-milestone" aria-live="polite"></p>
+    <div id="ls-info" class="ls-info ls-text" aria-live="polite">
+      <p id="ls-line1" class="ls-line ls-line1"></p>
+      <p id="ls-line2" class="ls-line ls-line2"></p>
+      <p id="ls-line3" class="ls-line ls-line3"></p>
+    </div>
   </main>
   <script src="status-line.js?v=1" data-key="laser-shooter" defer></script>
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

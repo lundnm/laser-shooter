@@ -1,55 +1,84 @@
-// Laser Shooter v5 "Holo-Scope" for Meta Ray-Ban Display (brief r4).
+// Laser Shooter v6 "Holo-Scope: Strike Runs" for Meta Ray-Ban Display
+// (brief r6.2).
 //
-// - One screen: a holographic vector sniper scope fixed at the display center
-//   (the display moves with the head, so looking is aiming) and the lifetime
-//   score on top. The scope powers on in ~1 s at launch.
-// - Select (pinch) on the scope fires one shot: a red plasma bolt with a
-//   white-hot core and a fading trail flies from a lower corner (alternating
-//   R, L, R...) to the crosshair in BOLT_MS, shrinking with distance. Points,
-//   the combo step and the impact (flash, shockwave, sparks) land when it
-//   arrives. Any number of bolts can be in flight. The scope is a native
-//   <button>, so each select is exactly one `click`.
-// - Every shot scores its combo multiplier. Shots within COMBO_MS of the
-//   previous one build xN (cap x10); a pause of COMBO_MS resets to x1.
-//   A 10-segment heat ring shows the streak and drains over the cool-off;
-//   x10 is Overdrive (looks only). Each pinch kicks the scope (recoil).
-// - Lifetime total under "laser-shooter:score" (same key as v1-v4, so the
-//   owner's total carries over); only grows, no reset. Crossing 1K, 10K,
-//   100K, 1M... sets off a milestone shockwave.
-// - Battery: requestAnimationFrame runs only while something is moving, and
-//   never while the page is hidden (bolts in flight then land at once, so no
-//   points are lost).
+// - Launch: a ~10 s first-person intro (intro.js) in one continuous take:
+//   boarding, launch, orbit, then "looking through the glasses": the
+//   Holo-Scope powers on and the object (the run's first drone) settles near
+//   the crosshair. The last intro frame IS the ready screen. A pinch during
+//   the intro dissolves (0.3 s) to the scope power-on. Intro-only sound.
+// - Ready → pinch starts a 60 s run (no bolt). Drones drift through the fixed
+//   crosshair; each pinch fires one red bolt (corners alternate R, L, R) that
+//   lands in BOLT_MS; a drone in the hit zone on arrival is destroyed and
+//   scores 10 × combo; a miss scores nothing and resets the combo. Firing
+//   heats the barrel (the 10-segment ring); at full it vents for 2 s.
+// - Results: run score, NEW BEST or how far off, +XP, rank-ups with unlocks
+//   (Pilot: Nova impacts, Ace: Gold scope, Legend: Comet bolts).
+// - Lifetime total under "laser-shooter:score" (carried over), best under
+//   ":best", XP under ":xp". Points bank the moment they land.
+// - Battery: requestAnimationFrame only while the intro plays, a run is live
+//   or effects are finishing; never while hidden (a hidden run pauses).
 //
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
+import { drawIntro, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=9';
+
 const APP = 'laser-shooter';
-export const COMBO_MS = 1000;     // "pinches within ~1 s build an xN combo"
 export const COMBO_CAP = 10;
+export const RUN_MS = 60000;
 const BOLT_MS = 550;              // corner to crosshair (AC-2: ~550 ms)
-const BOOT_MS = 1000;             // power-on (AC-1: 0.6-1.4 s)
 const IMPACT_MS = 560;            // impact gone within ~600 ms (AC-3)
 const RECOIL_MS = 180;            // AC-12: at most 200 ms
-const MILESTONE_MS = 1600;        // AC-13: label ~1-2 s
-const WAVE_MS = 1300;             // milestone shockwave
-const TICK_MS = 33;               // score count-up step
-const GAIN_MS = 180;              // score glow after a landed hit
+const WAVE_MS = 1300;             // big shockwave (NEW BEST, rank-up)
+const TICK_MS = 33;               // numeral count-up step
+const GAIN_MS = 180;              // numeral glow after a landed hit
+const HEAT_SHOT = 0.15;           // D16: each shot adds ~15% heat
+const HEAT_COOL = 0.33;           // ... and it cools ~33% per second
+const VENT_MS = 2000;             // AC-11: locked for 2 s at full heat
+const END_MS = 450;               // drones fade at the end of a run
+const RESULTS_LOCK_MS = 1000;     // AC-16d: pinches ignored for 1 s
+const RANKUP_MS = 2600;           // AC-18d: rank-up banner ~2–3 s
+const SKIP_FADE_MS = 300;         // AC-19: skip dissolve ≤ 0.3 s
+const HIT_R = 44 / 600;           // D12: hit radius as a fraction of S
+const DEBRIS_MS = 650;
+const FLOAT_MS = 750;
+const FIZZLE_MS = 260;
+
+export const RANKS = [
+  { name: 'CADET', xp: 0, unlock: '' },
+  { name: 'PILOT', xp: 5000, unlock: 'NOVA IMPACTS' },
+  { name: 'ACE', xp: 25000, unlock: 'GOLD SCOPE' },
+  { name: 'LEGEND', xp: 100000, unlock: 'COMET BOLTS' },
+];
+export function rankOf(xp) { let r = 0; for (let i = 0; i < RANKS.length; i++) if (xp >= RANKS[i].xp) r = i; return r; }
+export function xpFrac(xp) {
+  const r = rankOf(xp);
+  if (r >= RANKS.length - 1) return 1;
+  return (xp - RANKS[r].xp) / (RANKS[r + 1].xp - RANKS[r].xp);
+}
 
 // Colours. Scope: ice-white with a faint cyan tint; bolts: pure red (hue ~358)
-// with a near-white core. Additive display: everything is light on black.
+// with a near-white core; drones: lime (not red, not ice). Light on black.
 const ICE = 'rgb(222,248,255)';
 const ICE_GLOW = 'rgba(80,200,255,0.22)';
+const GOLD = 'rgb(255,208,120)';
+const GOLD_GLOW = 'rgba(255,170,60,0.25)';
 const RED = 'rgb(255,38,44)';
-const SEG_COL = (i) => (i < 4 ? [110, 225, 255] : i < 7 ? [255, 176, 60] : [255, 48, 44]);
+const LIME = [170, 255, 90];
+const SEG_COL = (i) => (i < 4 ? [110, 225, 255] : i < 7 ? [255, 176, 60] : [255, 72, 40]);
 
 // ------------------------------------------------------------------ helpers
-export function readScore(prefix = APP) {
+function readNum(key, fallback = 0) {
   try {
-    const raw = localStorage.getItem(`${prefix}:score`);
-    const n = raw == null ? 0 : Number(raw);
-    return Number.isSafeInteger(n) && n >= 0 ? n : 0;   // empty or corrupt → 0
-  } catch { return 0; }
+    const raw = localStorage.getItem(key);
+    if (raw == null || raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : fallback;     // empty or corrupt → fallback
+  } catch { return fallback; }
 }
+function writeNum(key, n) { try { localStorage.setItem(key, String(n)); } catch { /* storage full or off: keep playing */ } }
+function readStr(key) { try { return localStorage.getItem(key); } catch { return null; } }
+export function readScore(prefix = APP) { return readNum(`${prefix}:score`); }
 
 /** "1,240" up to 999,999; then a short form that never overflows: 1.23M, 45.6M, 789M, 1.23B … */
 export function formatScore(n) {
@@ -66,28 +95,24 @@ export function formatScore(n) {
   return String(n);
 }
 
-/** The largest milestone (1,000 or a higher power of ten) in (before, after], or 0. */
-export function milestoneCrossed(before, after) {
-  let hit = 0;
-  for (let m = 1000; m <= after && m <= Number.MAX_SAFE_INTEGER; m *= 10) if (before < m) hit = m;
-  return hit;
-}
-/** 1000 → "1K", 10000 → "10K", 1e6 → "1M", 1e9 → "1B" … */
-export function milestoneLabel(m) {
-  const units = [[1e15, 'Q'], [1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
-  for (const [v, s] of units) if (m >= v) return `${Math.round(m / v)}${s}`;
-  return String(m);
-}
-
 function hash(a, b = 0) {
   let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const lerp = (a, b, p) => a + (b - a) * p;
 const easeOut = (p) => 1 - (1 - p) ** 3;
-const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a < 0 ? 0 : a > 1 ? 1 : a})`;
 
 /** The real viewport, with fallbacks (calculator v5 BUG-1: the glasses'
  *  WebView may report a tiny or late height). The display is square, so a
@@ -102,26 +127,22 @@ export function measureViewport(doc = document) {
 }
 
 // ------------------------------------------------------------ scope drawing
-// All in CSS px around (c, c), with S = the short side of the view.
-// Glow is drawn as a wide faint stroke under a crisp one (no per-frame
-// shadowBlur), composited with 'lighter' so it adds like light on glass.
 function glowStroke(ctx, w, col = ICE, glow = ICE_GLOW, gw = 7) {
   ctx.lineWidth = w + gw; ctx.strokeStyle = glow; ctx.stroke();
   ctx.lineWidth = w; ctx.strokeStyle = col; ctx.stroke();
 }
 
 /** The fixed part of the scope: ring, ring ticks, crosshair posts and wires,
- *  range ticks. `k` drives the power-on (all 1 = fully drawn). */
-function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }) {
+ *  range ticks. `k` drives the power-on (all 1 = fully drawn). `gold` is the
+ *  Ace unlock (outer ring in gold; the crosshair stays as is). */
+function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }, gold = false) {
   const r0 = 0.205 * S;
   ctx.lineCap = 'butt';
-  // Outer ring, sweeping clockwise from the top during power-on.
   if (k.ring > 0) {
     ctx.beginPath();
     ctx.arc(c, c, r0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k.ring);
-    glowStroke(ctx, 3);
+    glowStroke(ctx, 3, gold ? GOLD : ICE, gold ? GOLD_GLOW : ICE_GLOW);
   }
-  // Ring ticks: every 10°, longer every 30°, skipping the posts.
   if (k.ticks > 0) {
     ctx.globalAlpha = k.ticks;
     for (let d = 0; d < 360; d += 10) {
@@ -135,10 +156,9 @@ function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }) {
     }
     ctx.globalAlpha = 1;
   }
-  // Crosshair: heavy outer posts, thin inner wires, a gap at the center.
   if (k.cross > 0) {
     const post = 0.105 * S, gap = 0.032 * S;
-    const reach = r0 - (r0 - gap) * easeOut(k.cross);   // wires snap in from the ring
+    const reach = r0 - (r0 - gap) * easeOut(k.cross);
     for (let q = 0; q < 4; q++) {
       const dx = [1, 0, -1, 0][q], dy = [0, 1, 0, -1][q];
       ctx.beginPath();
@@ -153,7 +173,6 @@ function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }) {
       }
     }
   }
-  // Range ticks on the wires (mil marks), flickering on during power-on.
   if (k.ticks > 0 && k.cross >= 1) {
     ctx.globalAlpha = k.ticks;
     const marks = [0.05, 0.065, 0.08, 0.095];
@@ -171,44 +190,91 @@ function drawScopeBody(ctx, c, S, k = { ring: 1, cross: 1, ticks: 1 }) {
   }
 }
 
+/** A drone: a lime vector craft (core ring, four swept arms, wing tips).
+ *  (x, y) in px, r = radius in px, rot = rotation, a = alpha, blink 0..1. */
+function drawDroneShape(ctx, x, y, r, rot, a, blink = 1) {
+  if (a <= 0) return;
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(rot);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  // Arms with swept wing tips.
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const an = Math.PI / 4 + (i * Math.PI) / 2, ca = Math.cos(an), sa = Math.sin(an);
+    const bx = ca * r * 0.42, by = sa * r * 0.42, tx = ca * r, ty = sa * r;
+    const sw = 0.42;                                   // sweep of the tip
+    ctx.moveTo(bx, by); ctx.lineTo(tx, ty);
+    ctx.lineTo(Math.cos(an + sw) * r * 0.68, Math.sin(an + sw) * r * 0.68);
+  }
+  ctx.lineWidth = 7; ctx.strokeStyle = rgba(LIME, 0.2 * a); ctx.stroke();
+  ctx.lineWidth = 2.6; ctx.strokeStyle = rgba(LIME, 0.95 * a); ctx.stroke();
+  // Core ring and eye.
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, Math.PI * 2);
+  ctx.lineWidth = 7; ctx.strokeStyle = rgba(LIME, 0.2 * a); ctx.stroke();
+  ctx.lineWidth = 2.6; ctx.strokeStyle = rgba(LIME, 0.95 * a); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.13, 0, Math.PI * 2);
+  ctx.fillStyle = rgba([230, 255, 200], (0.55 + 0.45 * blink) * a); ctx.fill();
+  ctx.restore();
+}
+
 // --------------------------------------------------------------------- mount
 export function mount(root, { storagePrefix = APP } = {}) {
   const doc = root.ownerDocument;
-  const fx = root.querySelector('#ls-fx');
-  const fire = root.querySelector('#ls-fire');
-  const sight = root.querySelector('#ls-sight');
-  const scoreEl = root.querySelector('#ls-score');
-  const comboEl = root.querySelector('#ls-combo');
-  const comboN = root.querySelector('#ls-combo-n');
-  const mileEl = root.querySelector('#ls-milestone');
-  const fctx = fx.getContext('2d');
-  const sctx = sight.getContext('2d');
+  const $ = (s) => root.querySelector(s);
+  const fx = $('#ls-fx'), fire = $('#ls-fire'), sight = $('#ls-sight');
+  const scoreEl = $('#ls-score'), comboEl = $('#ls-combo'), comboN = $('#ls-combo-n');
+  const rankName = $('#ls-rank-name'), xpFill = $('#ls-xp-fill');
+  const line1 = $('#ls-line1'), line2 = $('#ls-line2'), line3 = $('#ls-line3');
+  const fctx = fx.getContext('2d'), sctx = sight.getContext('2d');
   const now = () => performance.now();
+  const K = (k) => `${storagePrefix}:${k}`;
 
   let W = 600, H = 600, S = 600, cx = 300, cy = 300, D = 336, dpr = 1;
-  let body = null;                                   // prerendered scope body (offscreen canvas)
-  let total = readScore(storagePrefix);              // lifetime total (truth)
-  let shown = total;                                 // digits on screen (count up to total)
-  let combo = 0;                                     // streak by pinches (drives the heat ring)
-  let shownCombo = 0;                                // combo as landed (what "xN" shows)
-  let lastShot = -Infinity;
-  let comboTimer = 0;
-  let shots = 0;                                     // shots fired since mount (for tests)
-  let gainUntil = 0, lastTick = 0;
-  let bootT0 = now(), booting = true;
-  let recoilT0 = -Infinity;
-  let wave = null;                                   // milestone shockwave { t0 }
-  let mileUntil = 0, mileCount = 0;
-  const bolts = [];                                  // in flight: { id, t0, side, combo }
-  const impacts = [];                                // landed: { id, t0, combo }
-  let raf = 0;
-  let frames = 0;
+  let body = null;
+
+  // Persistent numbers.
+  let total = readNum(K('score'));
+  let xp = readNum(K('xp'));
+  let best = readStr(K('best')) == null ? null : readNum(K('best'), null);
+  let lookRank = rankOf(xp);                         // unlock visuals in force
+
+  // Test switches (only act when present; see BUILD_NOTES "Test hooks").
+  const testIntro = readStr(K('test-intro'));
+  let seedOverride = readStr(K('test-seed')) != null ? readNum(K('test-seed')) : null;
+
+  // State.
+  let state = 'intro';
+  let introT0 = now(), introHold = null, skipFade = null, textShown = false;
+  let audio = null;
+  let heldObject = null;                             // the intro's object, held on ready
+  let runScore = 0, shown = total, gainUntil = 0, lastTick = 0;
+  let combo = 0;
+  let heat = 0, heatT = 0, ventT0 = null, ventFlashT0 = -Infinity;
+  let runAcc = 0, resumeAt = 0;
+  let rng = mulberry32(1), autoSpawn = true, nextSpawn = 0, droneId = 0;
+  let xpAtStart = xp;
+  let endT0 = 0, resultsT0 = -Infinity, rankUpUntil = 0, results = null;
+  let resultsTimers = [];
+  let recoilT0 = -Infinity, clickT0 = -Infinity;
+  let shots = 0, runShots = 0, hits = 0, misses = 0, overheats = 0;
+  const drones = [], bolts = [], impacts = [], debris = [], fizzles = [], floats = [], waves = [];
+  let raf = 0, frames = 0;
 
   // ---------------------------------------------------------------- layout
+  function buildBody() {
+    body = doc.createElement('canvas');
+    body.width = body.height = sight.width;
+    const b = body.getContext('2d');
+    b.setTransform(dpr, 0, 0, dpr, 0, 0);
+    b.globalCompositeOperation = 'lighter';
+    b.shadowColor = 'rgba(90,205,255,0.55)';               // crosshair glow stays ice at every rank
+    b.shadowBlur = 6 * dpr;
+    drawScopeBody(b, D / 2, S, undefined, lookRank >= 2);
+  }
   function layout() {
     const vp = measureViewport(doc);
     W = root.clientWidth || vp.w; H = root.clientHeight || vp.h;
-    if (H < W * 0.6) H = vp.h;                       // root collapsed: trust the measured view
+    if (H < W * 0.6) H = vp.h;
     S = Math.min(W, H); cx = W / 2; cy = H / 2;
     dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
     fx.width = Math.round(W * dpr); fx.height = Math.round(H * dpr);
@@ -218,102 +284,179 @@ export function mount(root, { storagePrefix = APP } = {}) {
     fire.style.inlineSize = fire.style.blockSize = `${D}px`;
     fire.style.left = `${cx - D / 2}px`;
     fire.style.top = `${cy - D / 2}px`;
-    // Prerender the fixed scope body once per size (with a soft real blur).
-    body = doc.createElement('canvas');
-    body.width = body.height = sight.width;
-    const b = body.getContext('2d');
-    b.setTransform(dpr, 0, 0, dpr, 0, 0);
-    b.globalCompositeOperation = 'lighter';
-    b.shadowColor = 'rgba(90,205,255,0.55)'; b.shadowBlur = 6 * dpr;
-    drawScopeBody(b, D / 2, S);
+    buildBody();
     drawAll(now());
   }
 
-  // ------------------------------------------------------------- the scope
-  function heatFrac(t) { return combo >= 2 ? clamp01(1 - (t - lastShot) / COMBO_MS) : 0; }
-  function overdrive() { return combo >= COMBO_CAP; }
+  // ------------------------------------------------------------- clocks
+  const introTime = (t) => (introHold != null ? introHold : t - introT0);
+  const runNow = (t) => (state === 'run' ? runAcc + (t - resumeAt) : runAcc);
+  function bootProgress(t) {
+    if (state !== 'intro') return 1;
+    return clamp01((introTime(t) - POWER_AT) / POWER_MS);
+  }
+  const inRun = () => state === 'run' || state === 'paused' || state === 'ending';
 
+  // ------------------------------------------------------------- heat
+  function venting(rt) { return ventT0 != null && rt < ventT0 + VENT_MS; }
+  function heatAt(rt) {
+    if (ventT0 != null) return rt < ventT0 + VENT_MS ? clamp01(1 - (rt - ventT0) / VENT_MS) : 0;
+    return Math.max(0, heat - (HEAT_COOL * (rt - heatT)) / 1000);
+  }
+
+  // ------------------------------------------------------------- drones
+  // Positions are in units of S, relative to the display centre.
+  function speedAt(rt) { return 1.4 / lerp(4000, 1800, clamp01(rt / RUN_MS)); }   // S per ms
+  function maxOn(rt) { const p = rt / RUN_MS; return p < 0.15 ? 1 : p < 0.45 ? 2 : 3; }
+  function gapAt(rt) { return lerp(1800, 700, clamp01(rt / RUN_MS)); }
+  function makeDrone(rt, o = {}) {
+    let ax, ay, dx, dy, L, curve = 0, dur;
+    if (o.from) {                                    // the held object: start where it is, through the centre
+      const dist = Math.hypot(o.from.x, o.from.y);
+      dx = -o.from.x / dist; dy = -o.from.y / dist;
+      ax = o.from.x; ay = o.from.y; L = dist + 0.7;
+      dur = L / speedAt(rt);
+    } else {
+      const ang = o.angle != null ? (o.angle * Math.PI) / 180 : rng() * Math.PI * 2;
+      dx = Math.cos(ang); dy = Math.sin(ang);
+      const off = o.angle != null ? 0 : (rng() - 0.5) * 0.7 * HIT_R;
+      curve = o.angle != null ? 0 : (rng() < 0.5 ? 0 : (rng() - 0.5) * 0.16);
+      ax = -dx * 0.7 - dy * off; ay = -dy * 0.7 + dx * off; L = 1.4;
+      dur = o.crossMs != null ? o.crossMs : L / speedAt(rt);
+    }
+    const t0 = o.centerIn != null ? rt + o.centerIn - dur / 2 : rt;
+    return { id: ++droneId, t0, dur, ax, ay, dx, dy, L, curve, spin: 0, spinDir: rng() < 0.5 ? -1 : 1 };
+  }
+  function dronePos(d, rt) {
+    const u = (rt - d.t0) / d.dur, s = d.L * u, c = d.curve * Math.sin(Math.PI * 2 * u);
+    return { x: d.ax + d.dx * s - d.dy * c, y: d.ay + d.dy * s + d.dx * c, u };
+  }
+  function stepRun(rt) {
+    if (ventT0 != null && rt >= ventT0 + VENT_MS) { ventT0 = null; heat = 0; heatT = rt; }
+    for (let i = drones.length - 1; i >= 0; i--) if (dronePos(drones[i], rt).u >= 1) drones.splice(i, 1);
+    if (autoSpawn && rt >= nextSpawn && drones.length < maxOn(rt)) {
+      drones.push(makeDrone(rt));
+      nextSpawn = rt + gapAt(rt);
+    }
+  }
+
+  // ------------------------------------------------------------- scope
   function drawScope(t) {
     const ctx = sctx, c = D / 2;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, sight.width, sight.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalCompositeOperation = 'lighter';
-    const bt = booting ? clamp01((t - bootT0) / BOOT_MS) : 1;
-    const od = overdrive();
+    const bt = bootProgress(t);
+    const od = inRun() && combo >= COMBO_CAP;
     const pulse = od ? 0.5 + 0.5 * Math.sin(t / 70) : 0;
     const rp = clamp01((t - recoilT0) / RECOIL_MS);
     const kick = rp < 1 ? (rp < 0.18 ? rp / 0.18 : (1 - (rp - 0.18) / 0.82) ** 2) : 0;
+    const gold = lookRank >= 2;
+    const rt = runNow(t);
 
-    // Body: power-on sequence, then the prerendered layer.
+    if (bt <= 0) { ctx.globalCompositeOperation = 'source-over'; return; }
     if (bt < 1) {
       drawScopeBody(ctx, c, S, {
         ring: easeOut(clamp01(bt / 0.45)),
         cross: clamp01((bt - 0.3) / 0.35),
         ticks: bt < 0.5 ? 0 : (hash(Math.floor(t / 45), 7) > 0.35 || bt > 0.8 ? clamp01((bt - 0.5) / 0.3) : 0.15),
-      });
+      }, gold);
     } else {
       ctx.globalAlpha = 1 - 0.15 * kick;
       ctx.drawImage(body, 0, 0, D, D);
       ctx.globalAlpha = 1;
-      if (kick > 0) {                                 // recoil: the ring flares
+      if (kick > 0) {
         ctx.beginPath(); ctx.arc(c, c, 0.205 * S, 0, Math.PI * 2);
         glowStroke(ctx, 2, `rgba(255,255,255,${0.6 * kick})`, `rgba(120,220,255,${0.35 * kick})`, 10);
       }
     }
 
-    // Heat ring: 10 segments; unlit ones are faint outlines (they flick on
-    // during power-on), lit ones fill and drain over the cool-off.
+    // Heat ring: 10 segments, lit = barrel heat; top 3 are the redline.
     const rh = 0.24 * S, seg = (Math.PI * 2) / 10, gapA = 0.09;
-    const lit = combo >= 2 ? combo : 0, frac = heatFrac(t);
+    const hv = inRun() ? heatAt(rt) : 0, lit = hv * 10;
+    const vent = inRun() && venting(rt);
+    const vflash = vent ? 0.55 + 0.45 * Math.cos(((t - ventFlashT0) / 1000) * Math.PI * 2 * 2.5) : 0;  // 2.5 Hz, soft
     for (let i = 0; i < 10; i++) {
       const a0 = -Math.PI / 2 + i * seg + gapA / 2, a1 = a0 + seg - gapA;
       const on = bt >= 1 || hash(i, 3) < clamp01((bt - 0.15) / 0.45);
       if (!on) continue;
-      const col = od ? [255, 48, 44] : SEG_COL(i);
+      const col = vent ? [255, 72, 40] : od ? [255, 48, 44] : SEG_COL(i);
       ctx.beginPath(); ctx.arc(c, c, rh, a0, a1);
-      glowStroke(ctx, 2, rgba(col, i < lit ? 0.75 : 0.32), rgba(col, 0.08), 4);
-      if (i < lit && frac > 0) {
-        ctx.beginPath(); ctx.arc(c, c, rh, a0, a0 + (a1 - a0) * frac);
+      glowStroke(ctx, 2, rgba(col, 0.32), rgba(col, 0.08), 4);
+      const f = clamp01(lit - i);
+      if (f > 0) {
+        ctx.beginPath(); ctx.arc(c, c, rh, a0, a0 + (a1 - a0) * f);
         const w = od ? 7 + 3 * pulse : 7;
-        glowStroke(ctx, w, rgba(od ? [255, 120 + 100 * pulse, 110 + 100 * pulse] : col, 1), rgba(col, od ? 0.3 + 0.25 * pulse : 0.25), 9);
+        const alpha = vent ? 0.45 + 0.55 * vflash : 1;
+        glowStroke(ctx, w, rgba(od && !vent ? [255, 120 + 100 * pulse, 110 + 100 * pulse] : col, alpha), rgba(col, 0.25 * alpha), 9);
       }
     }
-    if (od && frac > 0) {                            // Overdrive halo
-      ctx.beginPath(); ctx.arc(c, c, rh + 0.022 * S, 0, Math.PI * 2);
-      ctx.lineWidth = 2; ctx.strokeStyle = `rgba(255,50,40,${(0.35 + 0.45 * pulse) * frac})`; ctx.stroke();
+    if (od) {                                        // Overdrive halo
+      ctx.beginPath(); ctx.arc(c, c, rh + 0.014 * S, 0, Math.PI * 2);
+      ctx.lineWidth = 2; ctx.strokeStyle = `rgba(255,50,40,${0.35 + 0.45 * pulse})`; ctx.stroke();
     }
 
-    // Corner brackets: grow out during power-on, jump inward on recoil.
+    // Timer ring: one thin continuous arc, draining anticlockwise from the top.
+    if (inRun()) {
+      const rem = clamp01(1 - rt / RUN_MS);
+      const last = RUN_MS - rt <= 10000;
+      const pa = last && state === 'run' ? 0.55 + 0.45 * (0.5 + 0.5 * Math.cos((rt / 1000) * Math.PI * 2)) : 0.8;
+      const rr = 0.264 * S;
+      ctx.beginPath(); ctx.arc(c, c, rr, 0, Math.PI * 2);
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(180,235,255,0.14)'; ctx.stroke();
+      if (rem > 0) {
+        ctx.beginPath(); ctx.arc(c, c, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * rem);
+        glowStroke(ctx, last ? 3 : 2.5, `rgba(190,240,255,${pa})`, `rgba(110,215,255,${0.22 * pa})`, 6);
+      }
+    }
+
+    // Corner brackets (gold from Ace), jump inward on recoil.
     const bb = clamp01((bt - 0.65) / 0.25);
     if (bb > 0) {
       const settle = bt < 1 ? 1 + 0.12 * Math.sin(bb * Math.PI) - 0.25 * (1 - bb) : 1;
       const h = (0.262 * S - 0.04 * S * kick) * settle, arm = 0.06 * S;
-      const col = od ? `rgb(255,${90 + 80 * pulse},${80 + 60 * pulse})` : ICE;
-      const glow = od ? 'rgba(255,40,40,0.35)' : ICE_GLOW;
+      const col = od ? `rgb(255,${90 + 80 * pulse},${80 + 60 * pulse})` : gold ? GOLD : ICE;
+      const glow = od ? 'rgba(255,40,40,0.35)' : gold ? GOLD_GLOW : ICE_GLOW;
       ctx.lineCap = 'square';
+      ctx.globalAlpha = bb;
       for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         ctx.beginPath();
         ctx.moveTo(c + sx * (h - arm), c + sy * h);
         ctx.lineTo(c + sx * h, c + sy * h);
         ctx.lineTo(c + sx * h, c + sy * (h - arm));
-        ctx.globalAlpha = bb;
         glowStroke(ctx, 4, col, glow, 7);
-        ctx.globalAlpha = 1;
       }
+      // Rank chevrons (Ace: 2, Legend: 3) inside the lower brackets.
+      if (gold) {
+        const n = lookRank >= 3 ? 3 : 2, w = 0.02 * S;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const sx of [-1, 1]) {
+          const x = c + sx * 0.212 * S;
+          for (let i = 0; i < n; i++) {
+            const y = c + 0.232 * S - i * 0.017 * S;
+            ctx.beginPath(); ctx.moveTo(x - w, y + w * 0.55); ctx.lineTo(x, y - w * 0.15); ctx.lineTo(x + w, y + w * 0.55);
+            glowStroke(ctx, 2.5, GOLD, GOLD_GLOW, 5);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
       ctx.lineCap = 'butt';
     }
 
-    // Center dot: ignites last (a flash that settles), pulses in Overdrive.
+    // Centre dot: ignites last; a dull flicker when a pinch is locked out.
     const dp = clamp01((bt - 0.8) / 0.2);
     if (dp > 0) {
       const ign = bt < 1 ? 1 + 1.6 * (1 - dp) : 1;
+      const click = t - clickT0 < 160 ? 0.35 : 1;
       const rd = 0.011 * S * ign * (1 + 0.35 * pulse);
+      ctx.globalAlpha = click;
       const g = ctx.createRadialGradient(c, c, 0, c, c, rd * 3.2);
       g.addColorStop(0, 'rgba(255,60,60,0.55)'); g.addColorStop(1, 'rgba(255,30,30,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c, c, rd * 3.2, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = RED; ctx.beginPath(); ctx.arc(c, c, rd, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(c, c, Math.max(1.6, rd * 0.4), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
     }
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -326,16 +469,16 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   function drawBolt(ctx, bolt, t) {
     const s = clamp01((t - bolt.t0) / BOLT_MS);
-    const f = 1 - (1 - s) ** 1.2;                    // slight slow-down into the distance
+    const f = 1 - (1 - s) ** 1.2;
     const g = boltGeom(bolt.side);
-    const od = bolt.combo >= COMBO_CAP;
-    const scale = 1 - 0.56 * f;                      // at the crosshair: 44% of its start size
-    const d = f * g.len;                             // head distance along the path
-    const L = Math.min(d, 0.125 * g.len * (od ? 1.3 : 1) * scale);
+    const od = bolt.od, comet = bolt.comet;
+    const scale = 1 - 0.56 * f;
+    const d = f * g.len;
+    const L = Math.min(d, 0.125 * g.len * (od ? 1.3 : 1) * (comet ? 1.6 : 1) * scale);
     const w = 0.019 * S * (od ? 1.2 : 1) * scale;
     const hx = g.x0 + g.ux * d, hy = g.y0 + g.uy * d;
     const tx = hx - g.ux * L, ty = hy - g.uy * L;
-    const tr = Math.min(d - L, L * 1.4);             // fading light trail behind the bolt
+    const tr = Math.min(d - L, L * 1.4);
     ctx.lineCap = 'round';
     if (tr > 1) {
       const ex = tx - g.ux * tr, ey = ty - g.uy * tr;
@@ -343,6 +486,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
       grad.addColorStop(0, 'rgba(255,40,44,0.55)'); grad.addColorStop(1, 'rgba(255,40,44,0)');
       ctx.strokeStyle = grad; ctx.lineWidth = w * 0.7;
       ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(ex, ey); ctx.stroke();
+    }
+    if (comet && d > L) {                            // Legend: ember trail (red, hue ~5°)
+      for (let i = 0; i < 9; i++) {
+        const back = L + (d - L) * hash(bolt.id, i) * 0.6;
+        const jx = (hash(bolt.id, i + 40) - 0.5) * w * 2.2, jy = (hash(bolt.id, i + 80) - 0.5) * w * 2.2;
+        const flick = 0.5 + 0.5 * Math.sin(t / 40 + i);
+        ctx.fillStyle = `rgba(255,${50 + 20 * flick},40,${0.7 * (1 - back / d) + 0.15})`;
+        ctx.beginPath(); ctx.arc(hx - g.ux * back + jx, hy - g.uy * back + jy, Math.max(1.3, w * 0.28), 0, Math.PI * 2); ctx.fill();
+      }
     }
     ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy);
     ctx.strokeStyle = `rgba(255,24,32,${od ? 0.32 : 0.22})`; ctx.lineWidth = w * 2.6; ctx.stroke();
@@ -353,10 +505,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   function drawImpact(ctx, imp, t) {
     const a = t - imp.t0;
-    if (a < 0 || a >= IMPACT_MS) return;
-    const p = a / IMPACT_MS, k = Math.min(imp.combo, COMBO_CAP), sc = 1 + 0.09 * (k - 1);
+    const life = imp.nova ? IMPACT_MS + 80 : IMPACT_MS;
+    if (a < 0 || a >= life) return;
+    const p = clamp01(a / IMPACT_MS), k = Math.min(imp.combo, COMBO_CAP), sc = 1 + 0.09 * (k - 1);
     const od = k >= COMBO_CAP;
-    // White-hot flash.
     if (a < 150) {
       const q = a / 150, R = 0.06 * S * sc * (0.6 + 0.6 * q);
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
@@ -365,11 +517,11 @@ export function mount(root, { storagePrefix = APP } = {}) {
       g.addColorStop(1, 'rgba(255,30,30,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
     }
-    // Shockwave ring.
     const e = easeOut(p);
-    ctx.beginPath(); ctx.arc(cx, cy, 0.02 * S + 0.11 * S * sc * e, 0, Math.PI * 2);
-    ctx.lineWidth = Math.max(1.5, 6 * (1 - p)); ctx.strokeStyle = `rgba(255,${Math.round(80 + 120 * (1 - p))},60,${(1 - p) ** 1.2})`; ctx.stroke();
-    // x3+: a second, wider white-hot ring.
+    if (p < 1) {
+      ctx.beginPath(); ctx.arc(cx, cy, 0.02 * S + 0.11 * S * sc * e, 0, Math.PI * 2);
+      ctx.lineWidth = Math.max(1.5, 6 * (1 - p)); ctx.strokeStyle = `rgba(255,${Math.round(80 + 120 * (1 - p))},60,${(1 - p) ** 1.2})`; ctx.stroke();
+    }
     if (k >= 3) {
       const p2 = clamp01((a - 60) / (IMPACT_MS - 60));
       if (p2 > 0 && p2 < 1) {
@@ -377,7 +529,24 @@ export function mount(root, { storagePrefix = APP } = {}) {
         ctx.lineWidth = Math.max(1, 3 * (1 - p2)); ctx.strokeStyle = `rgba(255,220,210,${0.8 * (1 - p2)})`; ctx.stroke();
       }
     }
-    // x6+: light rays.
+    if (imp.nova) {                                  // Pilot unlock: a second, wide cyan-white shockwave + a cyan spark crown
+      const p3 = clamp01((a - 40) / (life - 40));
+      if (p3 > 0 && p3 < 1) {
+        const R = 0.06 * S + 0.3 * S * sc * easeOut(p3), fa = (1 - p3) ** 0.8;
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.lineWidth = 14 * (1 - p3) + 4; ctx.strokeStyle = `rgba(110,215,255,${0.22 * fa})`; ctx.stroke();
+        ctx.lineWidth = Math.max(2.5, 6 * (1 - p3)); ctx.strokeStyle = `rgba(200,245,255,${0.95 * fa})`; ctx.stroke();
+        ctx.lineCap = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = `rgba(190,240,255,${0.9 * fa})`;
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const an = (i / 16) * Math.PI * 2 + imp.id * 0.5 + hash(imp.id, i + 300) * 0.25;
+          const r0 = R * 0.9, r1 = R * 0.9 + 0.045 * S * (1 - p3) + 3;
+          ctx.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0);
+          ctx.lineTo(cx + Math.cos(an) * r1, cy + Math.sin(an) * r1);
+        }
+        ctx.stroke();
+      }
+    }
     if (k >= 6 && p < 0.7) {
       const n = od ? 12 : 8, q = p / 0.7, r1 = 0.03 * S + 0.24 * S * sc * easeOut(q), r0 = r1 * 0.35;
       ctx.lineWidth = od ? 3 : 2.5; ctx.lineCap = 'round';
@@ -389,219 +558,557 @@ export function mount(root, { storagePrefix = APP } = {}) {
         ctx.strokeStyle = g; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
       }
     }
-    // Sparks: short streaks thrown outward, white → orange → red.
-    const n = 8 + 2 * k;
-    ctx.lineCap = 'round'; ctx.lineWidth = 2.5;
-    const col = p < 0.3 ? [255, 240, 200] : p < 0.6 ? [255, 150, 60] : [255, 50, 40];
-    ctx.strokeStyle = rgba(col, (1 - p) ** 0.8);
-    ctx.beginPath();
-    for (let i = 0; i < n; i++) {
-      const an = hash(imp.id, i) * Math.PI * 2, sp = 0.5 + hash(imp.id, i + 99) * 0.8;
-      const dd = 0.025 * S + 0.2 * S * sc * sp * e, sl = 0.03 * S * (1 - p) + 2;
-      const drop = 0.03 * S * p * p;                 // a little gravity
-      ctx.moveTo(cx + Math.cos(an) * dd, cy + Math.sin(an) * dd + drop);
-      ctx.lineTo(cx + Math.cos(an) * (dd + sl), cy + Math.sin(an) * (dd + sl) + drop);
+    if (p < 1) {
+      const n = Math.round((8 + 2 * k) * (imp.nova ? 2 : 1)), reach = imp.nova ? 1.6 : 1;
+      ctx.lineCap = 'round'; ctx.lineWidth = 2.5;
+      const col = p < 0.3 ? [255, 240, 200] : p < 0.6 ? [255, 150, 60] : [255, 50, 40];
+      ctx.strokeStyle = rgba(col, (1 - p) ** 0.8);
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const an = hash(imp.id, i) * Math.PI * 2, sp = 0.5 + hash(imp.id, i + 99) * 0.8;
+        const dd = 0.025 * S + 0.2 * S * sc * sp * e * reach, sl = 0.03 * S * (1 - p) + 2;
+        const drop = 0.03 * S * p * p;
+        ctx.moveTo(cx + Math.cos(an) * dd, cy + Math.sin(an) * dd + drop);
+        ctx.lineTo(cx + Math.cos(an) * (dd + sl), cy + Math.sin(an) * (dd + sl) + drop);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
-  function drawWave(ctx, t) {
-    const p = clamp01((t - wave.t0) / WAVE_MS);
+  function drawDebris(ctx, db, t) {
+    const p = clamp01((t - db.t0) / DEBRIS_MS);
+    if (p >= 1) return;
+    const r = 0.036 * S, e = easeOut(p);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      const an = hash(db.id, i + 7) * Math.PI * 2, sp = 0.6 + 0.8 * hash(db.id, i + 17);
+      const x = db.x + Math.cos(an) * r * (0.3 + 2.6 * sp * e), y = db.y + Math.sin(an) * r * (0.3 + 2.6 * sp * e) + 0.02 * S * p * p;
+      const rot = an + (hash(db.id, i + 27) - 0.5) * 12 * p, len = r * (0.35 + 0.3 * hash(db.id, i + 37));
+      ctx.beginPath();
+      ctx.moveTo(x - Math.cos(rot) * len / 2, y - Math.sin(rot) * len / 2);
+      ctx.lineTo(x + Math.cos(rot) * len / 2, y + Math.sin(rot) * len / 2);
+      ctx.lineWidth = 2.5; ctx.strokeStyle = rgba(LIME, (1 - p) ** 1.1); ctx.stroke();
+    }
+  }
+  function drawFizzle(ctx, fz, t) {
+    const p = clamp01((t - fz.t0) / FIZZLE_MS);
+    if (p >= 1) return;
+    ctx.beginPath(); ctx.arc(cx, cy, 0.012 * S + 0.03 * S * easeOut(p), 0, Math.PI * 2);
+    ctx.lineWidth = 2; ctx.strokeStyle = `rgba(255,70,60,${0.4 * (1 - p)})`; ctx.stroke();
+  }
+  function drawFloat(ctx, fl, t) {
+    const p = clamp01((t - fl.t0) / FLOAT_MS);
+    if (p >= 1) return;
+    const size = Math.max(24, Math.round(0.05 * S));
+    ctx.font = `700 ${size}px 'LS Holo', ui-monospace, monospace`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const y = cy - 0.085 * S - 0.07 * S * easeOut(p);
+    const x = cx + 0.12 * S;
+    const a = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
+    ctx.fillStyle = `rgba(255,190,90,${0.35 * a})`;
+    ctx.fillText(fl.text, x, y + 1);
+    ctx.fillStyle = `rgba(255,236,200,${a})`;
+    ctx.fillText(fl.text, x, y);
+  }
+  function drawWave(ctx, wv, t) {
+    const p = clamp01((t - wv.t0) / WAVE_MS);
     if (p >= 1) return;
     const e = easeOut(p);
-    for (const [lag, col, w] of [[0, [255, 255, 255], 10], [0.08, [255, 44, 40], 7], [0.16, [120, 220, 255], 4]]) {
+    const tint = wv.gold ? [255, 200, 110] : [255, 44, 40];
+    for (const [lag, col, w] of [[0, [255, 255, 255], 8], [0.08, tint, 6], [0.16, [120, 220, 255], 4]]) {
       const q = clamp01((p - lag) / (1 - lag));
       if (q <= 0) continue;
       ctx.beginPath(); ctx.arc(cx, cy, 0.08 * S + 0.72 * S * easeOut(q), 0, Math.PI * 2);
       ctx.lineWidth = Math.max(1, w * (1 - q)); ctx.strokeStyle = rgba(col, (1 - q) ** 1.3); ctx.stroke();
     }
-    if (p < 0.25) {                                  // a soft bloom at the start
+    if (p < 0.25) {
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 0.3 * S * e + 1);
-      g.addColorStop(0, `rgba(255,255,255,${0.5 * (1 - p / 0.25)})`); g.addColorStop(1, 'rgba(255,40,40,0)');
+      g.addColorStop(0, `rgba(255,255,255,${0.4 * (1 - p / 0.25)})`); g.addColorStop(1, 'rgba(255,40,40,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 0.3 * S * e + 1, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  function drawDrones(ctx, t) {
+    const r = 0.036 * S;
+    if (state === 'intro') {
+      const pose = objectPose(introTime(t));
+      if (pose) {
+        const q = pose.settled ? 1 : (pose.scale - 0.35) / 0.65;
+        drawDroneShape(ctx, cx + pose.x * S, cy + pose.y * S, r * pose.scale, (1 - q) * 1.4, pose.alpha, 1);
+      }
+      return;
+    }
+    if (heldObject && state === 'ready') {
+      drawDroneShape(ctx, cx + heldObject.x * S, cy + heldObject.y * S, r, 0, 1, 1);   // still: no idle animation
+      return;
+    }
+    if (!inRun()) return;
+    const rt = runNow(t);
+    const fade = state === 'ending' ? 1 - clamp01((t - endT0) / END_MS) : 1;
+    for (const d of drones) {
+      const p = dronePos(d, rt);
+      const age = rt - d.t0;
+      drawDroneShape(ctx, cx + p.x * S, cy + p.y * S, r, d.spin + d.spinDir * age * 0.0012, fade, 0.5 + 0.5 * Math.cos(age / 260));
     }
   }
   function drawFx(t) {
     const ctx = fctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, fx.width, fx.height);
-    if (!bolts.length && !impacts.length && !wave) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state === 'intro') {
+      const it = introTime(t);
+      if (skipFade) {
+        const q = clamp01((t - skipFade.t0) / SKIP_FADE_MS);
+        if (q < 1) drawIntro(ctx, skipFade.from, W, H, S, 1 - q);
+        drawIntro(ctx, it, W, H, S, q);
+      } else {
+        drawIntro(ctx, it, W, H, S, 1);
+      }
+    }
     ctx.globalCompositeOperation = 'lighter';
-    if (wave) drawWave(ctx, t);
+    drawDrones(ctx, t);
+    for (const wv of waves) drawWave(ctx, wv, t);
     for (const im of impacts) drawImpact(ctx, im, t);
+    for (const db of debris) drawDebris(ctx, db, t);
+    for (const fz of fizzles) drawFizzle(ctx, fz, t);
     for (const b of bolts) drawBolt(ctx, b, t);
+    for (const fl of floats) drawFloat(ctx, fl, t);
     ctx.globalCompositeOperation = 'source-over';
   }
   function drawAll(t) { drawScope(t); drawFx(t); }
 
   // -------------------------------------------------------------- readouts
+  const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; };
+  function rankLine() {
+    const r = rankOf(xp);
+    return r >= RANKS.length - 1 ? `${RANKS[r].name} · MAX` : RANKS[r].name;
+  }
+  function setBar(frac, animate) {
+    xpFill.style.transition = animate ? 'inline-size 1200ms cubic-bezier(.2,.8,.2,1)' : 'none';
+    xpFill.style.inlineSize = `${(clamp01(frac) * 100).toFixed(1)}%`;
+  }
+  /** Text of the current state (called on transitions, and per frame in a run). */
+  function renderText(t) {
+    root.dataset.state = state;
+    if (state === 'intro' || state === 'ready') {
+      setText(rankName, rankLine());
+      setText(line1, best != null ? `BEST ${formatScore(best)}` : '');
+      setText(line2, best != null || total > 0 ? (results ? 'PINCH TO PLAY AGAIN' : 'PINCH TO START') : 'PINCH TO START');
+      setText(line3, '');
+    } else if (state === 'run' || state === 'ending') {
+      const rt = runNow(t);
+      const left = Math.ceil((RUN_MS - rt) / 1000);
+      setText(line1, state === 'run' && left <= 10 && left > 0 ? String(left) : '');
+      setText(line2, state === 'run' && venting(rt) ? 'VENT' : '');
+      setText(line3, '');
+    } else if (state === 'paused') {
+      setText(line1, '');
+      setText(line2, 'PAUSED · PINCH TO RESUME');
+      setText(line3, '');
+    } else if (state === 'results' && results) {
+      const banner = t < rankUpUntil;
+      setText(rankName, banner ? `RANK UP · ${RANKS[results.rankNow].name}` : `${rankLine()}  +${formatScore(results.gain)} XP`);
+      setText(line1, results.newBest ? 'NEW BEST' : `BEST ${formatScore(results.best)} · ${formatScore(results.best - results.score)} TO GO`);
+      setText(line2, `TOTAL ${formatScore(total)}`);
+      setText(line3, banner ? RANKS[results.rankNow].unlock : t - resultsT0 >= RESULTS_LOCK_MS ? 'PINCH TO PLAY AGAIN' : '');
+    }
+    root.classList.toggle('is-run', inRun());
+    root.classList.toggle('is-results', state === 'results');
+    root.classList.toggle('is-new-best', state === 'results' && !!results && results.newBest);
+    root.classList.toggle('is-rankup', state === 'results' && t < rankUpUntil);
+    root.classList.toggle('is-vent', state === 'run' && venting(runNow(t)));
+    root.classList.toggle('is-last10', state === 'run' && RUN_MS - runNow(t) <= 10000);
+  }
   function renderScore(t) {
     const text = formatScore(shown);
-    if (scoreEl.textContent !== text) scoreEl.textContent = text;
+    setText(scoreEl, text);
     scoreEl.classList.toggle('is-gain', t < gainUntil);
-    root.dataset.score = String(total);
-    root.dataset.shown = String(shown);
+    scoreEl.setAttribute('aria-label', inRun() || state === 'results' ? 'Run score' : 'Total score');
   }
   function renderCombo() {
-    const text = shownCombo >= 2 ? `x${shownCombo}` : '';
-    if (comboN.textContent !== text) comboN.textContent = text;
-    comboEl.classList.toggle('is-hot', shownCombo >= 5);
-    comboEl.classList.toggle('is-max', shownCombo >= COMBO_CAP);
-    root.dataset.combo = String(Math.max(1, shownCombo));
+    const c = inRun() ? combo : 0;
+    setText(comboN, c >= 2 ? `x${c}` : '');
+    comboEl.classList.toggle('is-hot', c >= 5);
+    comboEl.classList.toggle('is-max', c >= COMBO_CAP);
   }
   function renderState(t) {
-    const od = overdrive() && heatFrac(t) > 0;
-    root.classList.toggle('is-overdrive', od);
-    root.classList.toggle('is-booting', booting);
-    root.dataset.heat = String(combo >= 2 && heatFrac(t) > 0 ? combo : 0);
-    root.dataset.drain = heatFrac(t).toFixed(2);
-    root.dataset.overdrive = String(od);
-    root.dataset.booting = String(booting);
-    root.dataset.recoil = String(t - recoilT0 < RECOIL_MS);
-    root.dataset.bolts = String(bolts.length);
-  }
-  function showMilestone(m, t) {
-    mileCount++;
-    mileEl.textContent = milestoneLabel(m);
-    mileEl.classList.remove('is-on');
-    void mileEl.offsetWidth;                         // restart the CSS animation
-    mileEl.classList.add('is-on');
-    mileUntil = t + MILESTONE_MS;
-    wave = { t0: t };
-    root.dataset.milestone = mileEl.textContent;
-    root.dataset.milestones = String(mileCount);
-  }
-  function clearMilestone() {
-    mileEl.classList.remove('is-on');
-    mileEl.textContent = '';
-    mileUntil = 0; wave = null;
-    root.dataset.milestone = '';
+    const rt = runNow(t);
+    const hv = inRun() ? heatAt(rt) : 0;
+    const ds = root.dataset;
+    ds.state = state;
+    ds.score = String(total);
+    ds.shown = String(shown);
+    ds.runScore = String(runScore);
+    ds.runMs = String(Math.round(rt));
+    ds.combo = String(Math.max(1, inRun() ? combo : 1));
+    ds.heat = String(Math.floor(hv * 10 + 1e-6));
+    ds.heatLevel = hv.toFixed(2);
+    ds.venting = String(inRun() && venting(rt));
+    ds.overdrive = String(inRun() && combo >= COMBO_CAP);
+    ds.drones = String(state === 'ready' && heldObject ? 1 : inRun() ? drones.length : 0);
+    ds.bolts = String(bolts.length);
+    ds.shots = String(shots);
+    ds.hits = String(hits);
+    ds.misses = String(misses);
+    ds.overheats = String(overheats);
+    ds.xp = String(xp);
+    ds.rank = RANKS[rankOf(xp)].name;
+    ds.look = RANKS[lookRank].name;
+    ds.best = best == null ? '' : String(best);
+    ds.introMs = state === 'intro' ? String(Math.round(introTime(t))) : '';
+    ds.booting = String(bootProgress(t) < 1);
+    ds.recoil = String(t - recoilT0 < RECOIL_MS);
+    root.classList.toggle('is-look-ace', lookRank === 2);
+    root.classList.toggle('is-look-legend', lookRank >= 3);
   }
 
   // ------------------------------------------------------------- the loop
-  // Runs only while something is moving; stops itself when all is still.
-  function land(bolt, t, celebrate = true) {         // AC-3: points, combo step and impact on arrival
-    const before = total;
-    total = Math.min(Number.MAX_SAFE_INTEGER, total + bolt.combo);
-    try { localStorage.setItem(`${storagePrefix}:score`, String(total)); } catch { /* storage full or off: keep playing */ }
-    shownCombo = bolt.combo;
-    gainUntil = t + GAIN_MS;
+  function bankPoints(pts) {
+    runScore += pts;
+    total = Math.min(Number.MAX_SAFE_INTEGER, total + pts);
+    xp = Math.min(Number.MAX_SAFE_INTEGER, xp + pts);
+    writeNum(K('score'), total);
+    writeNum(K('xp'), xp);
+  }
+  /** AC-15b: on arrival, the drone nearest the crosshair within the hit
+   *  radius is destroyed. evalRt: run time at which to judge positions. */
+  function resolveBolt(b, t, evalRt, show = true) {
+    let hit = null, bestD = HIT_R;
+    for (const d of drones) {
+      const p = dronePos(d, evalRt);
+      if (p.u < 0 || p.u > 1) continue;
+      const dist = Math.hypot(p.x, p.y);
+      if (dist <= bestD) { bestD = dist; hit = { d, p }; }
+    }
+    if (hit) {
+      drones.splice(drones.indexOf(hit.d), 1);
+      combo = Math.min(COMBO_CAP, combo + 1);
+      const pts = 10 * combo;
+      bankPoints(pts);
+      hits++;
+      root.dataset.last = 'hit';
+      if (show) {
+        impacts.push({ id: b.id, t0: t, combo, nova: lookRank >= 1 });
+        debris.push({ id: b.id, t0: t, x: cx + hit.p.x * S, y: cy + hit.p.y * S });
+        floats.push({ t0: t, text: `+${pts}` });
+        gainUntil = t + GAIN_MS;
+      }
+    } else {
+      combo = 0;
+      misses++;
+      root.dataset.last = 'miss';
+      if (show) fizzles.push({ t0: t });
+    }
     renderCombo();
-    const m = milestoneCrossed(before, total);
-    if (m && celebrate) showMilestone(m, t);
   }
   function frame() {
     raf = 0;
     if (doc.hidden) return;
     const t = now();
-    if (booting && t - bootT0 >= BOOT_MS) booting = false;
+    if (state === 'intro' && introHold == null) {
+      const it = introTime(t);
+      if (it >= TEXT_AT && !textShown) revealText();
+      if (it >= INTRO_MS) finishIntro(t);
+    }
+    if (skipFade && t - skipFade.t0 >= SKIP_FADE_MS) skipFade = null;
+    if (state === 'run') {
+      const rt = runNow(t);
+      if (rt >= RUN_MS) beginEnd(t); else stepRun(rt);
+    }
     while (bolts.length && t - bolts[0].t0 >= BOLT_MS) {
       const b = bolts.shift();
-      land(b, t);
-      impacts.push({ id: b.id, t0: t, combo: b.combo });
+      if (inRun()) resolveBolt(b, t, runNow(t));
     }
-    while (impacts.length && t - impacts[0].t0 >= IMPACT_MS) impacts.shift();
-    if (wave && t - wave.t0 >= WAVE_MS) wave = null;
-    if (mileUntil && t >= mileUntil) clearMilestone();
-    if (shown < total && t - lastTick >= TICK_MS) {
-      shown = Math.min(total, shown + Math.max(1, Math.ceil((total - shown) / 3)));
+    if (state === 'ending' && !bolts.length && t - endT0 >= END_MS) showResults(t);
+    prune(t);
+    const target = inRun() || state === 'results' ? runScore : total;
+    if (shown !== target && t - lastTick >= TICK_MS) {
+      shown = shown > target ? target : Math.min(target, shown + Math.max(1, Math.ceil((target - shown) / 3)));
       lastTick = t;
     }
     drawAll(t);
     renderScore(t);
+    renderCombo();
+    if (inRun()) renderText(t);
     renderState(t);
     frames++;
     root.dataset.frames = String(frames);
-    const busy = booting || bolts.length > 0 || impacts.length > 0 || wave || mileUntil > 0
-      || shown < total || t < gainUntil || t - recoilT0 < RECOIL_MS || heatFrac(t) > 0;
+    const busy = (state === 'intro' && introHold == null) || state === 'run' || state === 'ending' || !!skipFade
+      || bolts.length > 0 || impacts.length > 0 || debris.length > 0 || fizzles.length > 0 || floats.length > 0 || waves.length > 0
+      || shown !== target || t < gainUntil || t - recoilT0 < RECOIL_MS || t - clickT0 < 160;
     root.dataset.animating = String(!!busy);
     if (busy) raf = requestAnimationFrame(frame);
+  }
+  function prune(t) {
+    const drop = (arr, ms) => { for (let i = arr.length - 1; i >= 0; i--) if (t - arr[i].t0 >= ms) arr.splice(i, 1); };
+    drop(impacts, IMPACT_MS + 100); drop(debris, DEBRIS_MS); drop(fizzles, FIZZLE_MS); drop(floats, FLOAT_MS); drop(waves, WAVE_MS);
   }
   function wake() {
     if (!raf && !doc.hidden) raf = requestAnimationFrame(frame);
     root.dataset.animating = 'true';
   }
+  function redraw() { const t = now(); drawAll(t); renderScore(t); renderCombo(); renderText(t); renderState(t); }
 
-  // ------------------------------------------------------------ firing
-  function shoot() {
-    const t = now();
-    combo = t - lastShot <= COMBO_MS ? Math.min(COMBO_CAP, combo + 1) : 1;   // combo counts pinches
-    lastShot = t;
-    recoilT0 = t;
-    shots++;
-    root.dataset.shots = String(shots);
-    bolts.push({ id: shots, t0: t, side: shots % 2 === 1 ? 1 : -1, combo });  // R, L, R, ...
-    clearTimeout(comboTimer);
-    comboTimer = setTimeout(() => {
-      combo = 0; shownCombo = 0; renderCombo();
-      const tt = now(); drawScope(tt); renderState(tt);
-    }, COMBO_MS + 20);
-    drawAll(t);                                      // the bolt and the kick appear on this very task
-    renderState(t);
+  // ------------------------------------------------------------- intro
+  function startAudio() {
+    root.dataset.audio = 'off';
+    if (testIntro != null) return;                   // tests: silent, deterministic
+    try {
+      const a = new Audio();
+      a.preload = 'auto';
+      a.volume = 0.85;
+      a.addEventListener('error', () => { root.dataset.audio = 'error'; });
+      a.src = 'intro.ogg?v=9';
+      audio = a;
+      root.dataset.audio = 'starting';
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => { if (audio === a) root.dataset.audio = 'playing'; }, () => { root.dataset.audio = 'blocked'; });
+      }
+    } catch { root.dataset.audio = 'off'; }
+  }
+  function fadeAudio(ms = 700) {
+    const a = audio;
+    if (!a) return;
+    audio = null;
+    if (ms <= 0 || a.paused) { try { a.pause(); } catch { /* ignore */ } root.dataset.audio = 'ended'; return; }
+    const v0 = a.volume, t0 = now();
+    const iv = setInterval(() => {
+      const q = (now() - t0) / ms;
+      if (q >= 1 || doc.hidden) {
+        clearInterval(iv);
+        try { a.pause(); } catch { /* ignore */ }
+        root.dataset.audio = 'ended';
+        return;
+      }
+      try { a.volume = Math.max(0, v0 * (1 - q)); } catch { /* ignore */ }
+    }, 50);
+  }
+  function revealText() {
+    textShown = true;
+    root.classList.remove('is-intro');
+    renderText(now());
+  }
+  function finishIntro(t) {
+    state = 'ready';
+    introHold = null; skipFade = null;
+    heldObject = { x: HELD.x, y: HELD.y };
+    if (!textShown) revealText();
+    fadeAudio(800);
+    renderText(t);
+  }
+  function skipIntro(t) {
+    if (state !== 'intro') return;
+    const it = introTime(t);
+    if (it >= POWER_AT) return;                      // already at the power-on
+    skipFade = { from: it, t0: t };
+    introHold = null;
+    introT0 = t - POWER_AT;
+    fadeAudio(600);
     wake();
   }
 
-  // One select = one native click on the scope button.
-  fire.addEventListener('click', shoot);
+  // ------------------------------------------------------------- runs
+  function startRun(t) {
+    clearResultsTimers();
+    state = 'run';
+    results = null;
+    runScore = 0; shown = 0; combo = 0;
+    heat = 0; heatT = 0; ventT0 = null;
+    runAcc = 0; resumeAt = t;
+    runShots = 0;
+    drones.length = 0; waves.length = 0;
+    rng = mulberry32(seedOverride != null ? seedOverride : (Math.random() * 4294967296) >>> 0);
+    xpAtStart = xp;
+    if (heldObject) {                                // AC-19e: the object is the first drone
+      drones.push(makeDrone(0, { from: heldObject }));
+      heldObject = null;
+      nextSpawn = 0;
+    } else {
+      nextSpawn = 200;
+    }
+    renderText(t); renderCombo();
+    wake();
+  }
+  function shoot(t) {
+    const rt = runNow(t);
+    if (venting(rt)) { clickT0 = t; wake(); return; }       // locked: no bolt, a dull click
+    heat = heatAt(rt) + HEAT_SHOT; heatT = rt;
+    if (heat >= 1) {                                 // overheat: vent for 2 s, combo resets
+      heat = 1; ventT0 = rt; ventFlashT0 = t; combo = 0; overheats++;
+      renderCombo();
+    }
+    shots++; runShots++;
+    bolts.push({ id: shots, t0: t, side: runShots % 2 === 1 ? 1 : -1, od: combo >= COMBO_CAP, comet: lookRank >= 3 });
+    recoilT0 = t;
+    drawAll(t); renderState(t);
+    wake();
+  }
+  function beginEnd(t) {
+    runAcc = RUN_MS;
+    state = 'ending';
+    endT0 = t;
+    renderText(t);
+  }
+  function clearResultsTimers() { resultsTimers.forEach(clearTimeout); resultsTimers = []; }
+  function showResults(t) {
+    state = 'results';
+    resultsT0 = t;
+    const first = best == null;
+    const newBest = first || runScore > best;
+    if (newBest) { best = runScore; writeNum(K('best'), best); }
+    const rankBefore = rankOf(xpAtStart), rankNow = rankOf(xp);
+    results = { score: runScore, newBest, best, gain: xp - xpAtStart, rankBefore, rankNow };
+    drones.length = 0;
+    shown = runScore;                                // AC-4 r6.3: the run score is the results headline
+    gainUntil = t + 600;
+    if (newBest) waves.push({ t0: t, gold: false });
+    if (rankNow > rankBefore) {
+      lookRank = rankNow; buildBody();
+      rankUpUntil = t + RANKUP_MS;
+      waves.push({ t0: t + (newBest ? 350 : 0), gold: true });
+      setBar(0, false);
+    } else {
+      rankUpUntil = 0;
+      setBar(xpFrac(xpAtStart), false);
+    }
+    void xpFill.offsetWidth;                         // start the fill from the old value
+    setBar(xpFrac(xp), true);
+    renderText(t); renderCombo();
+    resultsTimers.push(setTimeout(() => { if (state === 'results') redraw(); }, RESULTS_LOCK_MS + 10));
+    if (rankUpUntil) resultsTimers.push(setTimeout(() => { if (state === 'results') redraw(); }, RANKUP_MS + 10));
+    wake();
+  }
+  function pauseRun(t) {
+    runAcc = runNow(t);
+    state = 'paused';
+    // AC-16f: bolts in flight resolve now by the hit rule, judged where the
+    // drones would be when each bolt arrives. No stale effects on return.
+    while (bolts.length) {
+      const b = bolts.shift();
+      resolveBolt(b, t, runAcc + Math.max(0, BOLT_MS - (t - b.t0)), false);
+    }
+  }
+  function resume(t) {
+    state = 'run';
+    resumeAt = t;
+    renderText(t);
+    wake();
+  }
 
+  // ------------------------------------------------------------ input
+  function onPinch() {
+    const t = now();
+    if (state === 'intro') skipIntro(t);
+    else if (state === 'ready') startRun(t);
+    else if (state === 'run') shoot(t);
+    else if (state === 'paused') resume(t);
+    else if (state === 'results' && t - resultsT0 >= RESULTS_LOCK_MS) startRun(t);
+  }
+  fire.addEventListener('click', onPinch);
   // If focus is ever lost (nothing focused: keys land on <body>), the first
-  // select must still fire instead of being swallowed. Only when NOTHING is
-  // focused, so a host page's own controls are never touched. Arrows, Back
-  // and the menu are left alone.
+  // select must still count. Only when NOTHING is focused; arrows, Back and
+  // the menu are left alone.
   doc.addEventListener('keydown', (e) => {
     const a = doc.activeElement;
     if (e.key !== 'Enter' || e.defaultPrevented || (a && a !== doc.body && a !== doc.documentElement)) return;
     e.preventDefault();
     fire.focus({ preventScroll: true });
-    shoot();
+    onPinch();
   });
 
-  // AC-8: on hide, stop drawing and credit + save every bolt still in
-  // flight right away (no milestone show for those), drop every effect, and
-  // finish the boot, so nothing stale appears on return.
+  // AC-8 / AC-16f / AC-19: hidden → no frames; a run pauses; the intro stops
+  // (and on return goes straight to ready); effects are dropped.
   function flush() {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
     const t = now();
-    while (bolts.length) land(bolts.shift(), t, false);
-    impacts.length = 0;
-    clearMilestone();
-    booting = false;
-    gainUntil = 0;
-    recoilT0 = -Infinity;
-    shown = total;
-    renderScore(t);
-    renderState(t);
+    if (state === 'intro') { fadeAudio(0); finishIntro(t); }
+    if (state === 'run') pauseRun(t);
+    if (state === 'ending') {
+      while (bolts.length) resolveBolt(bolts.shift(), t, RUN_MS, false);
+      showResults(t);
+    }
+    if (state === 'results') { clearResultsTimers(); rankUpUntil = 0; resultsT0 = -Infinity; setBar(xpFrac(xp), false); }
+    bolts.length = 0;
+    impacts.length = 0; debris.length = 0; fizzles.length = 0; floats.length = 0; waves.length = 0;
+    skipFade = null;
+    gainUntil = 0; recoilT0 = -Infinity; clickT0 = -Infinity;
+    shown = inRun() || state === 'results' ? runScore : total;
+    renderScore(t); renderText(t); renderState(t);
     root.dataset.animating = 'false';
   }
   function onVisibility() {
     if (doc.hidden) { flush(); return; }
     if (!root.contains(doc.activeElement)) fire.focus({ preventScroll: true });
-    const t = now();
-    drawAll(t);
-    renderScore(t);
-    renderState(t);
-    if (heatFrac(t) > 0) wake();
+    redraw();
+    wake();
   }
   doc.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pageshow', onVisibility);
   try { new ResizeObserver(() => layout()).observe(root); } catch { window.addEventListener('resize', layout); }
 
+  // ------------------------------------------------------------ start
+  root.classList.add('is-intro');
+  setBar(xpFrac(xp), false);
   layout();
-  renderScore(0);
-  renderCombo();
+  if (testIntro === 'off') {
+    introHold = null; finishIntro(now());
+  } else if (testIntro === 'skip') {
+    introT0 = now() - POWER_AT;
+  } else if (testIntro != null && testIntro !== '' && Number.isFinite(Number(testIntro))) {
+    introHold = Math.max(0, Math.min(INTRO_MS, Number(testIntro)));
+    if (introHold >= TEXT_AT) revealText();
+  } else {
+    startAudio();
+  }
+  renderScore(0); renderCombo(); renderText(now());
   root.dataset.shots = '0';
   root.dataset.frames = '0';
-  root.dataset.milestone = '';
-  root.dataset.milestones = '0';
   renderState(now());
   fire.focus({ preventScroll: true });
-  // Pinches during boot still fire. Redraw once the bundled font is in, in
-  // case it arrived after the first paint.
-  try { doc.fonts && doc.fonts.ready.then(() => renderScore(now())); } catch { /* optional */ }
-  wake();                                            // the power-on
+  try { doc.fonts && doc.fonts.ready.then(() => redraw()); } catch { /* optional */ }
+  wake();
 
-  return { root, shoot, get total() { return total; } };
+  // ------------------------------------------------------------ test hooks
+  // Inert unless called (AC-9). See BUILD_NOTES "Test hooks".
+  const api = {
+    state() {
+      const t = now(), rt = runNow(t);
+      return {
+        state, introMs: state === 'intro' ? Math.round(introTime(t)) : null, runMs: Math.round(rt),
+        runScore, total, xp, best, rank: RANKS[rankOf(xp)].name, look: RANKS[lookRank].name,
+        combo, heat: +(inRun() ? heatAt(rt) : 0).toFixed(3), venting: inRun() && venting(rt),
+        shots, hits, misses, overheats, bolts: bolts.length, hitRadiusPx: HIT_R * S,
+        held: heldObject ? { x: heldObject.x * S, y: heldObject.y * S } : null,
+        drones: drones.map((d) => { const p = dronePos(d, rt); return { id: d.id, x: +(p.x * S).toFixed(1), y: +(p.y * S).toFixed(1), u: +p.u.toFixed(3), dist: +(Math.hypot(p.x, p.y) * S).toFixed(1) }; }),
+        audio: root.dataset.audio,
+      };
+    },
+    seed(n) { seedOverride = n >>> 0; rng = mulberry32(seedOverride); return seedOverride; },
+    autoSpawn(on) { autoSpawn = !!on; return autoSpawn; },
+    /** Spawn a drone on a straight line through the centre: `angle` (deg,
+     *  direction of travel; 0 = moving right), reaching the centre in
+     *  `centerIn` ms (default 1000), crossing in `crossMs` (default: the
+     *  ramp's speed now). Returns its id. Run only. */
+    spawnDrone({ angle = 0, centerIn = 1000, crossMs } = {}) {
+      if (!inRun()) return null;
+      const d = makeDrone(runNow(now()), { angle, centerIn, crossMs });
+      drones.push(d); wake(); return d.id;
+    },
+    clearDrones() { drones.length = 0; heldObject = null; redraw(); },
+    /** Fast-forward the run clock (drones, timer, heat and vent move with it). */
+    ffwd(ms) { if (!inRun()) return null; runAcc += ms; if (state === 'run') { /* resumeAt unchanged */ } wake(); return Math.round(runNow(now())); },
+    endRun() { if (state !== 'run') return null; runAcc += RUN_MS; wake(); return true; },
+    setXP(n) { xp = Math.max(0, n | 0); writeNum(K('xp'), xp); lookRank = rankOf(xp); buildBody(); setBar(xpFrac(xp), false); redraw(); return xp; },
+    setBest(n) { best = n == null ? null : Math.max(0, n | 0); try { if (best == null) localStorage.removeItem(K('best')); else writeNum(K('best'), best); } catch { /* ignore */ } redraw(); return best; },
+    setScore(n) { total = Math.max(0, n | 0); shown = inRun() ? runScore : total; writeNum(K('score'), total); redraw(); return total; },
+    /** Freeze the intro at `ms` (for stills). */
+    seekIntro(ms) { if (state !== 'intro') return null; fadeAudio(0); introHold = Math.max(0, Math.min(INTRO_MS - 1, ms)); skipFade = null; if (introHold >= TEXT_AT) revealText(); redraw(); return introHold; },
+    /** Resume playing from the held time. */
+    playIntro() { if (state !== 'intro' || introHold == null) return null; introT0 = now() - introHold; introHold = null; wake(); return true; },
+    skipIntro() { skipIntro(now()); return state; },
+  };
+  return { root, api, get total() { return total; } };
 }
 
 // ------------------------------------------------------------------ standalone
@@ -620,7 +1127,8 @@ if (appRoot && !appRoot.dataset.mounted) {
   addEventListener('resize', refit);
   addEventListener('load', refit);
   try { visualViewport.addEventListener('resize', refit); } catch { /* not available */ }
-  mount(appRoot);
+  const game = mount(appRoot);
+  window.lsTest = game.api;
   try {
     if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch { /* unavailable */ }

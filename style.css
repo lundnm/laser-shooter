@@ -38,7 +38,7 @@ body { overflow: hidden; color: #e6faff; }
   font-weight: 700;
 }
 
-/* Bolts, impacts and milestone shockwaves: one canvas over the whole view,
+/* Intro, drones, bolts, impacts and shockwaves: one canvas over the whole view,
    behind the scope button, never hit-tested. */
 .ls-fx {
   position: absolute;
@@ -75,15 +75,6 @@ body { overflow: hidden; color: #e6faff; }
 .ls.is-overdrive .ls-score.is-gain {
   text-shadow: 0 0 calc(var(--u) * 2.4) rgba(255, 70, 60, 0.95), 0 0 calc(var(--u) * 0.6) #fff;
 }
-/* Boot: the numerals flicker on with the scope. */
-.ls.is-booting .ls-score { animation: ls-flicker 900ms steps(1, end) both; }
-@keyframes ls-flicker {
-  /* Lowest step 0.45: the text never reads as dark/invisible to the audit
-     (BUG-1); the flicker lives mostly in the glow. */
-  0% { opacity: 0.45; text-shadow: none; } 30% { opacity: 0.85; } 36% { opacity: 0.5; text-shadow: none; }
-  48% { opacity: 1; } 54% { opacity: 0.6; text-shadow: none; } 62%, 100% { opacity: 1; }
-}
-
 /* Combo: "x3" under the score while a streak is running; "MAX" at x10. */
 .ls-combo {
   position: absolute;
@@ -118,30 +109,91 @@ body { overflow: hidden; color: #e6faff; }
 .ls-combo.is-max .ls-max { display: inline-block; }
 @keyframes ls-pulse { from { opacity: 0.65; } to { opacity: 1; } }
 
-/* Milestone: "10K" below the scope for ~1.6 s. */
-.ls-milestone {
+/* Combo shows only during a run; rank + XP bar take its place otherwise. */
+.ls:not(.is-run) .ls-combo { display: none; }
+.ls.is-run .ls-rank { display: none; }
+
+/* Rank and XP bar: under the top numeral on ready and results. */
+.ls-rank {
   position: absolute;
   z-index: 1;
   inset-inline: 0;
-  inset-block-start: calc(50% + var(--u) * 30);
+  inset-block-start: calc(max(10px, calc(var(--u) * 3)) + max(44px, calc(var(--u) * 10)) + var(--u) * 0.5);
   margin: 0;
-  text-align: center;
-  font-size: max(30px, calc(var(--u) * 7));
-  line-height: 1;
-  letter-spacing: 0.08em;
-  color: #fff;
-  text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 60, 50, 0.95), 0 0 calc(var(--u) * 0.5) #fff;
-  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
   pointer-events: none;
-  opacity: 0;
 }
-.ls-milestone.is-on { animation: ls-milestone 1600ms cubic-bezier(.2, .8, .2, 1) both; }
-@keyframes ls-milestone {
-  0% { opacity: 0; transform: scale(1.8); letter-spacing: 0.5em; }
-  14% { opacity: 1; transform: scale(1); letter-spacing: 0.08em; }
-  80% { opacity: 1; }
-  100% { opacity: 0; transform: scale(0.96); }
+.ls-rank-name {
+  margin: 0;
+  font-size: max(22px, calc(var(--u) * 3.7));
+  line-height: 1.1;
+  letter-spacing: 0.1em;
+  color: var(--ice);
+  text-shadow: 0 0 calc(var(--u) * 1) var(--ice-glow);
+  white-space: nowrap;
 }
+.ls.is-look-ace .ls-rank-name, .ls.is-look-legend .ls-rank-name { color: #ffe2a8; text-shadow: 0 0 calc(var(--u) * 1) rgba(255, 170, 60, 0.6); }
+.ls-xp {
+  inline-size: calc(var(--u) * 36);
+  block-size: max(6px, calc(var(--u) * 1));
+  border: 2px solid rgba(180, 235, 255, 0.45);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.ls-xp-fill {
+  inline-size: 0%;
+  block-size: 100%;
+  background: rgba(130, 225, 255, 0.95);
+  box-shadow: 0 0 6px rgba(110, 215, 255, 0.8);
+}
+.ls.is-rankup .ls-rank-name { color: #fff; text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 190, 90, 0.95), 0 0 2px #fff; }
+
+/* Under the scope: BEST / PINCH TO START, seconds left, VENT, PAUSED,
+   results. Never over the scope button. */
+.ls-info {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-start: calc(50% + var(--u) * 28.4);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ls-line {
+  margin: 0;
+  font-size: max(22px, calc(var(--u) * 3.7));
+  line-height: 1.22;
+  letter-spacing: 0.08em;
+  color: var(--ice);
+  text-shadow: 0 0 calc(var(--u) * 1) var(--ice-glow);
+  min-block-size: 1.22em;
+}
+.ls-line:empty { visibility: hidden; }
+.ls-line1 { font-size: max(26px, calc(var(--u) * 4.6)); line-height: 1.15; min-block-size: 1.15em; }
+.ls-line3 { color: rgba(230, 250, 255, 0.85); }
+.ls.is-run .ls-line1 { color: #fff; }
+.ls.is-last10 .ls-line1 { color: #fff; text-shadow: 0 0 calc(var(--u) * 1.4) rgba(150, 230, 255, 0.95); }
+.ls.is-vent .ls-line2 { color: #ff8a5c; letter-spacing: 0.3em; text-shadow: 0 0 calc(var(--u) * 1.4) rgba(255, 70, 40, 0.9); }
+.ls.is-new-best .ls-line1 { color: #fff; letter-spacing: 0.16em; text-shadow: 0 0 calc(var(--u) * 1.6) rgba(255, 60, 50, 0.95), 0 0 2px #fff; }
+.ls.is-rankup .ls-line3 { color: #ffe2a8; text-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 170, 60, 0.8); }
+
+/* Results (r6.3): the run score is the top numeral; the three lines under
+   the scope are compact so they keep clear of the status line at 520. */
+.ls.is-results .ls-line, .ls.is-results .ls-line1 { font-size: max(22px, calc(var(--u) * 3.7)); line-height: 1.12; min-block-size: 1.12em; }
+.ls.is-results .ls-line2 { color: rgba(230, 250, 255, 0.8); }
+.ls.is-results .ls-score { color: #fff; text-shadow: 0 0 calc(var(--u) * 1.8) rgba(150, 230, 255, 0.9), 0 0 2px #fff; }
+
+/* Intro: the game text and the status line wait off-stage, then fade in
+   (≤ 0.6 s) around the already-still scope: the last intro frame is the
+   ready screen. Hidden with visibility so nothing reads as dark text. */
+.ls-text, .ls .sl { transition: opacity 500ms ease-out; }
+.ls.is-intro .ls-text, .ls.is-intro .sl { visibility: hidden; opacity: 0; transition: none; }
 
 /* The scope is the fire button. app.js places it so the canvas center is the
    display center. Transparent face. */
@@ -187,6 +239,5 @@ body { overflow: hidden; color: #e6faff; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ls.is-booting .ls-score { animation: none; }
   .ls-max { animation: none; }
 }

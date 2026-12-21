@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Laser Shooter",
-  "description": "Holo-Scope: pinch to fire red plasma bolts at whatever you're looking at, through a holographic sniper scope, and rack up points.",
+  "description": "Holo-Scope: Strike Runs. Launch into orbit, then lead your shots on drifting drones through a holographic sniper scope in 60-second runs. Beat your best and rank up.",
   "appearance": {
     "theme_color": "#FF2A32",
     "icon": {
