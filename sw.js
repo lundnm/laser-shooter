@@ -6,7 +6,7 @@
 const PREFIX = 'laser-shooter-';
 // Bump on every deploy that changes a precached file; activation deletes
 // older laser-shooter- caches.
-const CACHE = `${PREFIX}v14`;
+const CACHE = `${PREFIX}v16`;
 const SHELL = [
   './',
   './style.css',
@@ -14,6 +14,20 @@ const SHELL = [
   './intro.js',
   './rocks.js',
   './intro.ogg',
+  './art/bay.webp?v=16',
+  './art/cab-base.webp?v=16',
+  './art/cab-earthl.webp?v=16',
+  './art/cab-earthr.webp?v=16',
+  './art/cab-fire.webp?v=16',
+  './art/cab-lit.webp?v=16',
+  './art/cab-sun.webp?v=16',
+  './art/earth-cloud.webp?v=16',
+  './art/earth-dawn.webp?v=16',
+  './art/earth.webp?v=16',
+  './art/hatch.webp?v=16',
+  './art/hull.webp?v=16',
+  './art/tower.webp?v=16',
+  './art/vapour.webp?v=16',
   './sfx-laser.ogg',
   './sfx-hit.ogg',
   './sfx-burst.ogg',
@@ -52,6 +66,12 @@ self.addEventListener('fetch', (event) => {
 async function networkFirst(event) {
   const req = event.request;
   const isPage = req.mode === 'navigate';
+  // The intro's pictures carry their version in the address: a saved copy is
+  // always the right one, so later launches don't wait for the network.
+  if (req.url.includes('/art/')) {
+    const saved = await (await caches.open(CACHE)).match(req.url);
+    if (saved) return saved;
+  }
   const preload = isPage && event.preloadResponse ? event.preloadResponse : null;
   if (preload) event.waitUntil(preload.then(() => {}, () => {}));
   try {

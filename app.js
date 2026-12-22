@@ -21,8 +21,8 @@
 // mount(root) scopes everything to its root (ids ls-*), so the modular HUD
 // can host the shooter later.
 
-import { drawIntro, drawField, objectPose, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD } from './intro.js?v=14';
-import { createRockField, CHUNK_KINDS } from './rocks.js?v=14';
+import { drawIntro, drawField, objectPose, loadArt, freeArt, prepareIntro, takeStarted, INTRO_MS, POWER_AT, POWER_MS, TEXT_AT, HELD, ART_WAIT_MS } from './intro.js?v=16';
+import { createRockField, CHUNK_KINDS } from './rocks.js?v=16';
 
 const APP = 'laser-shooter';
 export const COMBO_CAP = 10;
@@ -226,7 +226,7 @@ function rockRadius(shape, r) {
 }
 
 // --------------------------------------------------------------------- mount
-export function mount(root, { storagePrefix = APP } = {}) {
+export function mount(root, { storagePrefix = APP, launchedAt = performance.now() } = {}) {
   const doc = root.ownerDocument;
   const $ = (s) => root.querySelector(s);
   const fx = $('#ls-fx'), fire = $('#ls-fire'), sight = $('#ls-sight');
@@ -258,7 +258,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
 
   // State.
   let state = 'intro';
-  let introT0 = now(), introHold = null, skipFade = null, textShown = false;
+  let waiting = false, introBroken = false, introT0 = now(), introHold = null, skipFade = null, textShown = false;
   let audio = null;
   let heldObject = null;                             // the intro's object, held on ready
   let runScore = 0, shown = total, gainUntil = 0, lastTick = 0;
@@ -988,6 +988,15 @@ export function mount(root, { storagePrefix = APP } = {}) {
       ctx.strokeStyle = `rgba(255,95,80,${al})`; ctx.lineWidth = 2.2; ctx.stroke();
     }
   }
+  /** Whatever goes wrong while drawing the intro, he gets the ready screen: the
+   *  picture is dropped and the next frame ends the intro. */
+  function breakIntro(e) {
+    introBroken = true;
+    root.dataset.introError = String((e && e.message) || e);
+    fx.width = fx.width;                             // clears it and any half-finished clip or transform
+    fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    wake();
+  }
   function drawFx(t) {
     const ctx = fctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -995,12 +1004,16 @@ export function mount(root, { storagePrefix = APP } = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (state === 'intro') {
       const it = introTime(t);
-      if (skipFade) {
-        const q = clamp01((t - skipFade.t0) / SKIP_FADE_MS);
-        if (q < 1) drawIntro(ctx, skipFade.from, W, H, S, 1 - q);
-        drawIntro(ctx, it, W, H, S, q);
-      } else {
-        drawIntro(ctx, it, W, H, S, 1);
+      if (!introBroken) {
+        try {
+          if (skipFade) {
+            const q = clamp01((t - skipFade.t0) / SKIP_FADE_MS);
+            if (q < 1) drawIntro(ctx, skipFade.from, W, H, S, 1 - q);
+            drawIntro(ctx, it, W, H, S, q);
+          } else {
+            drawIntro(ctx, it, W, H, S, 1);
+          }
+        } catch (e) { breakIntro(e); }
       }
     }
     ctx.globalCompositeOperation = 'lighter';
@@ -1176,6 +1189,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     raf = 0;
     if (doc.hidden) return;
     const t = now();
+    if (state === 'intro' && introBroken) finishIntro(t);
     if (state === 'intro' && introHold == null) {
       const it = introTime(t);
       if (it >= INTRO_FADE_AT && audio && !introFade) fadeIntro(Math.max(2000, INTRO_MS - it));
@@ -1240,16 +1254,23 @@ export function mount(root, { storagePrefix = APP } = {}) {
   const INTRO_VOL = 0.85;
   const fadeCurve = (p) => Math.cos(clamp01(p) * Math.PI / 2) ** 1.5;   // smooth, no steps, ends at 0
   let introGainNode = null, introFade = null, introFadeTimer = 0, introIv = 0;
+  /** Fetch the cue while the pictures load, so it starts with the take. */
+  let cue = null;
+  function loadCue() {
+    const a = new Audio();
+    a.preload = 'auto';
+    a.src = 'intro.ogg?v=11';
+    return a;
+  }
   function startAudio() {
     root.dataset.audio = 'off';
     if (testIntro != null) return;                   // tests: silent, deterministic
     try {
-      const a = new Audio();
-      a.preload = 'auto';
+      const a = cue || loadCue();
+      cue = null;
       a.volume = INTRO_VOL;
       a.addEventListener('error', () => { root.dataset.audio = 'error'; });
       a.addEventListener('ended', () => { if (audio === a) { audio = null; root.dataset.audio = 'ended'; } });
-      a.src = 'intro.ogg?v=11';
       audio = a;
       root.dataset.audio = 'starting';
       const p = a.play();
@@ -1391,6 +1412,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
   }
   function finishIntro(t) {
     state = 'ready';
+    waiting = false; freeArt();
     introHold = null; skipFade = null;
     heldObject = { x: HELD.x, y: HELD.y };
     if (!textShown) revealText();
@@ -1401,6 +1423,7 @@ export function mount(root, { storagePrefix = APP } = {}) {
     if (state !== 'intro') return;
     const it = introTime(t);
     if (it >= POWER_AT) return;                      // already at the power-on
+    waiting = false;
     skipFade = { from: it, t0: t };
     introHold = null;
     introT0 = t - POWER_AT;
@@ -1612,8 +1635,22 @@ export function mount(root, { storagePrefix = APP } = {}) {
     introHold = Math.max(0, Math.min(INTRO_MS, Number(testIntro)));
     if (introHold >= TEXT_AT) revealText();
   } else {
-    startAudio();
+    // Start the take (and its sound, together) once the pictures are decoded,
+    // or after ART_WAIT_MS at the latest. A pinch meanwhile skips as always.
+    waiting = true; introHold = 0;
+    try { cue = loadCue(); } catch { /* startAudio tries again */ }
+    const go = () => {
+      if (!waiting || state !== 'intro') return;
+      waiting = false;
+      try { prepareIntro((S * dpr) / 1000); } catch (e) { breakIntro(e); }
+      takeStarted();
+      introHold = null; introT0 = now();
+      startAudio(); wake();
+    };
+    // The limit counts from launch, not from when this code arrived.
+    loadArt().then(go); setTimeout(go, Math.max(100, ART_WAIT_MS - (performance.now() - launchedAt)));
   }
+  if (state === 'intro') loadArt().then(() => { if (state === 'intro' && introHold != null) redraw(); });
   renderScore(0); renderCombo(); renderText(now());
   root.dataset.shots = '0';
   root.dataset.frames = '0';
@@ -1685,8 +1722,10 @@ export function mount(root, { storagePrefix = APP } = {}) {
     setXP(n) { xp = Math.max(0, n | 0); writeNum(K('xp'), xp); lookRank = rankOf(xp); buildBody(); setBar(xpFrac(xp), false); redraw(); return xp; },
     setBest(n) { best = n == null ? null : Math.max(0, n | 0); try { if (best == null) localStorage.removeItem(K('best')); else writeNum(K('best'), best); } catch { /* ignore */ } redraw(); return best; },
     setScore(n) { total = Math.max(0, n | 0); shown = inRun() ? runScore : total; writeNum(K('score'), total); redraw(); return total; },
+    /** Resolves true when the intro's pictures are decoded. */
+    introArt() { return loadArt(); },
     /** Freeze the intro at `ms` (for stills). */
-    seekIntro(ms) { if (state !== 'intro') return null; stopIntroNow(); introHold = Math.max(0, Math.min(INTRO_MS - 1, ms)); skipFade = null; if (introHold >= TEXT_AT) revealText(); redraw(); return introHold; },
+    seekIntro(ms) { if (state !== 'intro') return null; waiting = false; stopIntroNow(); introHold = Math.max(0, Math.min(INTRO_MS - 1, ms)); skipFade = null; if (introHold >= TEXT_AT) revealText(); redraw(); return introHold; },
     /** Resume playing from the held time. */
     playIntro() { if (state !== 'intro' || introHold == null) return null; introT0 = now() - introHold; introHold = null; wake(); return true; },
     skipIntro() { skipIntro(now()); return state; },
@@ -1710,9 +1749,14 @@ if (appRoot && !appRoot.dataset.mounted) {
   addEventListener('resize', refit);
   addEventListener('load', refit);
   try { visualViewport.addEventListener('resize', refit); } catch { /* not available */ }
-  const game = mount(appRoot);
+  const game = mount(appRoot, { launchedAt: 0 });
   window.lsTest = game.api;
   try {
-    if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // Saving for offline downloads everything again: wait until the opening's
+    // pictures are in, so it never competes with them.
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      const save = () => navigator.serviceWorker.register('./sw.js').catch(() => {});
+      Promise.race([game.api.introArt(), new Promise((ok) => setTimeout(ok, 15000))]).then(save, save);
+    }
   } catch { /* unavailable */ }
 }
